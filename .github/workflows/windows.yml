@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m unittest discover -s tests -v
-      - run: python -m compileall -q tw1gss.py engine.py settings.py proxy_check.py
+      - run: python -m compileall -q tw1gss.py ui_helpers.py engine.py settings.py proxy_check.py
       - name: Smoke test desktop interface
         if: runner.os == 'Windows'
         run: python -c "import tw1gss; app = tw1gss.App(); app.update(); app.show_page('settings'); app.update(); app.show_page('help'); app.update(); app.close()"
