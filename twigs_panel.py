@@ -80,7 +80,9 @@ class TwigsPanel(tk.Toplevel):
         self.model = tk.StringVar(value=self.app.twigs['model'])
         self.model_box = ttk.Combobox(row, textvariable=self.model, state='readonly', width=22)
         self.model_box.pack(side='left', padx=8)
+        self.model_box.bind('<<ComboboxSelected>>', self.model_selected)
         ttk.Button(row, text='Найти модели', command=self.find_models).pack(side='left')
+        ttk.Button(row, text='Как настроить?', command=self.setup_ollama).pack(side='left', padx=8)
         self.chat_log = tk.Text(self.chat_tab, height=13, wrap='word', state='disabled', bg='#111b1d', fg='#eaf0eb', insertbackground='#eaf0eb', relief='flat')
         self.chat_log.pack(fill='both', expand=True, pady=(0, 8))
         for line in self.app.twigs['chat']:
@@ -106,6 +108,29 @@ class TwigsPanel(tk.Toplevel):
             self.app.twigs['chat'].append(line[:2000])
             self.app.twigs['chat'] = self.app.twigs['chat'][-100:]
             self.app.persist_twigs()
+
+    def setup_ollama(self):
+        window = tk.Toplevel(self)
+        window.title('Подключение локального ИИ')
+        window.geometry('620x420')
+        window.transient(self)
+        frame = ttk.Frame(window, padding=20)
+        frame.pack(fill='both', expand=True)
+        ttk.Label(frame, text='Локальный ИИ: шаг за шагом', font=('Segoe UI', 15, 'bold')).pack(anchor='w')
+        text = ('1. Установите Ollama с официального сайта https://ollama.com/download и запустите его.\n\n'
+                '2. Установите подходящую модель самостоятельно. Например, в терминале Windows можно выполнить команду ниже. '
+                'Скачивание требует интернет и место на диске; скорость работы зависит от компьютера.\n\n'
+                '3. Вернитесь сюда, нажмите «Найти модели» и выберите установленную модель. '
+                'Tw1gss не скачивает модели и общается только с 127.0.0.1:11434.')
+        ttk.Label(frame, text=text, justify='left', wraplength=550).pack(anchor='w', pady=14)
+        ttk.Label(frame, text='ollama pull qwen2.5:1.5b', font=('Consolas', 11)).pack(anchor='w', pady=5)
+        ttk.Button(frame, text='Скопировать команду', command=lambda: self.app.copy_text('ollama pull qwen2.5:1.5b')).pack(anchor='w', pady=8)
+        ttk.Button(frame, text='Закрыть', command=window.destroy).pack(anchor='e')
+
+    def model_selected(self, event=None):
+        self.app.twigs['model'] = self.model.get()
+        self.app.persist_twigs()
+        self.chat_status.set('Модель выбрана. При включённом наблюдении данные могут передаваться локальной модели.')
 
     def find_models(self):
         self.chat_status.set('Ищем локальный Ollama и установленные модели…')
@@ -299,8 +324,10 @@ class TwigsPanel(tk.Toplevel):
                 kind, value = self.messages.get_nowait()
                 if kind == 'models':
                     self.model_box.config(values=value)
-                    if value and self.model.get() not in value:
-                        self.model.set(value[0])
+                    if self.model.get() not in value:
+                        self.model.set('')
+                        self.app.twigs['model'] = ''
+                        self.app.persist_twigs()
                     self.chat_status.set('Выберите модель.' if value else 'У Ollama нет установленных моделей.')
                 elif kind == 'reply':
                     self.chat_busy = False

@@ -1,4 +1,8 @@
+import asyncio
 import copy
+import datetime
+import sys
+import types
 import json
 import tempfile
 import unittest
@@ -66,6 +70,35 @@ class TwigsTests(unittest.TestCase):
         self.assertEqual(local_assistant.BASE, 'http://127.0.0.1:11434')
         with self.assertRaises(ValueError):
             local_assistant.request('/redirect')
+
+    def test_media_metadata_snapshot(self):
+        class Props:
+            title, artist, album_title = 'Song', 'Artist', 'Album'
+        class Timeline:
+            position, end_time = datetime.timedelta(seconds=42), datetime.timedelta(seconds=180)
+        class Playback:
+            playback_status = 'playing'
+        class Session:
+            source_app_user_model_id = 'player'
+            async def try_get_media_properties_async(self):
+                return Props()
+            def get_timeline_properties(self):
+                return Timeline()
+            def get_playback_info(self):
+                return Playback()
+        class Manager:
+            @classmethod
+            async def request_async(cls):
+                return cls()
+            def get_current_session(self):
+                return Session()
+        names = ('winrt', 'winrt.windows', 'winrt.windows.media', 'winrt.windows.media.control')
+        modules = {name: types.ModuleType(name) for name in names}
+        modules[names[-1]].GlobalSystemMediaTransportControlsSessionManager = Manager
+        with patch.dict(sys.modules, modules):
+            data = asyncio.run(observer.media_snapshot())
+        self.assertEqual((data['title'], data['artist'], data['album']), ('Song', 'Artist', 'Album'))
+        self.assertEqual((data['position'], data['duration']), (42, 180))
 
     def test_observation_is_empty_on_non_windows(self):
         with patch('observer.os.name', 'posix'):

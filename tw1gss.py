@@ -657,7 +657,7 @@ class App(tk.Tk):
                     self.pet_reaction.set('Твигс: слушаем ' + str(media['title'])[:55])
                 elif self.twigs['pet_enabled']:
                     self.pet_reaction.set('Твигс: я рядом!')
-                signature = (media.get('title'), media.get('artist'), tuple(sorted(data.get('titles', []))))
+                signature = (media.get('title'), media.get('artist'), tuple(sorted(data.get('titles', []))), tuple(sorted(data.get('processes', []))))
                 if (self.twigs['pet_enabled'] and self.twigs.get('auto_react') and self.twigs['model']
                         and signature != self.last_reaction_signature and not self.reaction_busy
                         and time.monotonic() - self.last_reaction_time >= 90):
@@ -712,7 +712,7 @@ class App(tk.Tk):
         labels = []
         def collect(widget):
             for child in widget.winfo_children():
-                if isinstance(child, tk.Label):
+                if isinstance(child, tk.Label) and child is not self.status_label:
                     try:
                         labels.append((child, child.cget('fg'), child.cget('bg')))
                     except tk.TclError:
@@ -720,7 +720,14 @@ class App(tk.Tk):
                 collect(child)
         collect(page)
         def frame(step):
-            if generation != self.page_generation or not self.winfo_exists():
+            if not self.winfo_exists():
+                return
+            if generation != self.page_generation:
+                for label, foreground, _background in labels:
+                    try:
+                        label.config(fg=foreground)
+                    except tk.TclError:
+                        pass
                 return
             amount = min(1, step / 5)
             for label, foreground, background in labels:
