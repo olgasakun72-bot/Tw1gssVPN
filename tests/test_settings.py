@@ -18,11 +18,10 @@ class SettingsTests(unittest.TestCase):
     def test_save_and_load(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'config' / 'settings.json'
-            values = {'port': ' 9000 ', 'executable': 'C:/тест/ciadpi.exe',
-                      'preset': 'Разделение', 'url': 'https://example.com/'}
+            values = {'port': ' 9000 ', 'preset': 'TCP: разделение', 'url': 'https://пример.рф/'}
             save_settings(values, path)
             self.assertEqual(load_settings(path), {**values, 'port': '9000'})
-            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['executable'], values['executable'])
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['url'], values['url'])
             self.assertFalse(path.with_name('settings.json.tmp').exists())
 
     def test_invalid_port_does_not_overwrite_existing_file(self):

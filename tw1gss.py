@@ -1,24 +1,15 @@
-"""Tw1gss DPI: local ByeDPI launcher for Windows."""
+"""Tw1gss DPI: a local SOCKS5 proxy with experimental DPI strategies."""
 import http.client
-import os
 import queue
-import socket
-import subprocess
 import threading
-import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+import sys
+from pathlib import Path
+from tkinter import messagebox, ttk
 
+from engine import HOST, PROFILES, ProxyServer
 from proxy_check import check_https
-from settings import load_settings, parse_port, save_settings, settings_path
-
-HOST = '127.0.0.1'
-PRESETS = {
-    'Без обхода (проверка прокси)': [],
-    'Разделение': ['--split', '1'],
-    'Windows: split + disorder': ['--split', '1+s', '--disorder', '3+s'],
-    'Авто: disorder + TLS': ['--disorder', '1', '--auto=torst', '--tlsrec', '1+s'],
-}
+from settings import DEFAULTS, load_settings, parse_port, save_settings, settings_path
 
 # A restrained, high-contrast palette that works with stock Tk on Windows.
 BG = '#111619'
@@ -41,7 +32,7 @@ class App(tk.Tk):
         self.geometry('1040x720')
         self.minsize(900, 640)
         self.configure(bg=BG)
-        self.proc = None
+        self.proxy = None
         self.active_port = None
         self.ready = False
         self.checking = False
@@ -51,9 +42,8 @@ class App(tk.Tk):
         self.pages = {}
         self.state = 'stopped'
         values = load_settings()
-        if values['preset'] not in PRESETS:
-            values['preset'] = 'Windows: split + disorder'
-        self.executable = tk.StringVar(value=values['executable'])
+        if values['preset'] not in PROFILES:
+            values['preset'] = DEFAULTS['preset']
         self.port = tk.StringVar(value=values['port'])
         self.preset = tk.StringVar(value=values['preset'])
         self.url = tk.StringVar(value=values['url'])
@@ -106,7 +96,13 @@ class App(tk.Tk):
         sidebar.pack_propagate(False)
         brand = tk.Frame(sidebar, bg=SIDE)
         brand.pack(fill='x', padx=23, pady=(30, 38))
-        self.label(brand, 'T /', 18, ACCENT, True).pack(anchor='w')
+        base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+        try:
+            self.brand_image = tk.PhotoImage(file=str(base / 'assets' / 'logo.png')).subsample(4, 4)
+            tk.Label(brand, image=self.brand_image, bg=SIDE, borderwidth=0).pack(anchor='w')
+            self.iconphoto(True, self.brand_image)
+        except tk.TclError:
+            self.label(brand, 'T /', 18, ACCENT, True).pack(anchor='w')
         self.label(brand, 'TW1GSS', 15, TEXT, True).pack(anchor='w', pady=(6, 0))
         self.label(brand, 'DPI TOOL  /  WINDOWS', 8, MUTED, True).pack(anchor='w', pady=(2, 0))
         self.label(sidebar, 'РАЗДЕЛЫ', 8, MUTED, True).pack(anchor='w', padx=24, pady=(0, 10))
@@ -144,7 +140,7 @@ class App(tk.Tk):
         self.label(parent, subtitle, 10, MUTED, wraplength=700).pack(anchor='w', pady=(4, 20))
 
     def build_overview(self, page):
-        self.heading(page, 'ПАНЕЛЬ УПРАВЛЕНИЯ', 'Соединение', 'Локальный обход блокировок на основе ByeDPI')
+        self.heading(page, 'ПАНЕЛЬ УПРАВЛЕНИЯ', 'Соединение', 'Собственный локальный прокси • экспериментальные стратегии')
         card = self.panel(page)
         card.pack(fill='x', pady=(0, 16))
         inner = tk.Frame(card, bg=PANEL, padx=22, pady=18)
@@ -185,28 +181,16 @@ class App(tk.Tk):
         card.pack(fill='x')
         inner = tk.Frame(card, bg=PANEL, padx=22, pady=18)
         inner.pack(fill='x')
-        self.label(inner, 'ПРОГРАММА BYEDPI', 8, MUTED, True).pack(anchor='w')
-        self.label(inner, 'Путь к ciadpi.exe', 11, TEXT, True).pack(anchor='w', pady=(7, 5))
-        row = tk.Frame(inner, bg=PANEL)
-        row.pack(fill='x')
-        self.path_entry = self.entry(row, self.executable)
-        self.path_entry.pack(side='left', fill='x', expand=True, ipady=9)
-        self.browse_button = self.button(row, 'Выбрать', self.browse)
-        self.browse_button.pack(side='left', padx=(9, 0))
-        self.label(inner, 'Скачайте отдельно из официального репозитория ByeDPI.', 9, MUTED).pack(anchor='w', pady=(6, 15))
-        columns = tk.Frame(inner, bg=PANEL)
-        columns.pack(fill='x')
-        left = tk.Frame(columns, bg=PANEL)
-        left.pack(side='left', fill='x', expand=True)
-        right = tk.Frame(columns, bg=PANEL, width=140)
-        right.pack(side='right', fill='x', padx=(18, 0))
-        self.label(left, 'Стратегия', 11, TEXT, True).pack(anchor='w', pady=(0, 5))
-        self.preset_box = ttk.Combobox(left, textvariable=self.preset, values=list(PRESETS), state='readonly', style='DPI.TCombobox')
+        self.label(inner, 'СТРАТЕГИЯ СОЕДИНЕНИЯ', 8, MUTED, True).pack(anchor='w')
+        self.label(inner, 'Способ обработки', 11, TEXT, True).pack(anchor='w', pady=(12, 5))
+        self.preset_box = ttk.Combobox(inner, textvariable=self.preset, values=list(PROFILES), state='readonly', style='DPI.TCombobox')
         self.preset_box.pack(fill='x', ipady=3)
-        self.label(right, 'Порт SOCKS5', 11, TEXT, True).pack(anchor='w', pady=(0, 5))
-        self.port_entry = self.entry(right, self.port)
-        self.port_entry.pack(fill='x', ipady=9)
-        self.label(inner, 'Стратегии работают по-разному в разных сетях. Порт по умолчанию — 1080.', 9, MUTED, wraplength=600).pack(anchor='w', pady=(10, 15))
+        self.label(inner, 'TCP делит первую отправку; TLS делит начальную запись ClientHello.\nРезультат зависит от сети — попробуйте разные варианты.', 9, MUTED, wraplength=600).pack(anchor='w', pady=(8, 20))
+        self.label(inner, 'ЛОКАЛЬНЫЙ ПРОКСИ', 8, MUTED, True).pack(anchor='w')
+        self.label(inner, 'Порт SOCKS5', 11, TEXT, True).pack(anchor='w', pady=(12, 5))
+        self.port_entry = self.entry(inner, self.port)
+        self.port_entry.pack(anchor='w', ipady=9)
+        self.label(inner, 'Адрес: 127.0.0.1. Порт по умолчанию — 1080.', 9, MUTED).pack(anchor='w', pady=(8, 18))
         self.save_button = self.button(inner, 'Сохранить настройки', self.save_clicked, primary=True)
         self.save_button.pack(anchor='w')
         self.label(page, 'Настройки хранятся только на этом устройстве.', 9, MUTED).pack(anchor='w', pady=(16, 0))
@@ -218,7 +202,7 @@ class App(tk.Tk):
         inner = tk.Frame(card, bg=PANEL, padx=24, pady=20)
         inner.pack(fill='x')
         steps = [
-            ('01', 'Подготовьте ByeDPI', 'Скачайте официальный Windows-релиз, распакуйте и выберите ciadpi.exe в настройках.'),
+            ('01', 'Выберите стратегию', 'В настройках выберите способ обработки и порт. Внешний движок не нужен.'),
             ('02', 'Запустите прокси', 'Выберите стратегию и нажмите «Запустить прокси» на странице обзора.'),
             ('03', 'Настройте Firefox', 'Настройки → Основные → Настройки сети → Ручная настройка прокси. Укажите SOCKS v5, адрес 127.0.0.1 и выбранный порт. Включите DNS через SOCKS v5.'),
             ('04', 'Чтобы отключиться', 'Верните прежние настройки браузера и остановите прокси.'),
@@ -231,21 +215,15 @@ class App(tk.Tk):
             content.pack(side='left', fill='x', expand=True)
             self.label(content, title, 11, TEXT, True).pack(anchor='w')
             self.label(content, detail, 9, MUTED, wraplength=555).pack(anchor='w', pady=(3, 0))
-        self.label(page, 'Подробнее и ссылка на релиз — в README проекта.', 9, MUTED).pack(anchor='w', pady=(16, 0))
-
-    def browse(self):
-        path = filedialog.askopenfilename(title='Выберите ciadpi.exe', filetypes=[('Приложения', '*.exe'), ('Все файлы', '*.*')])
-        if path:
-            self.executable.set(path)
+        self.label(page, 'Подробнее об ограничениях и запуске — в README проекта.', 9, MUTED).pack(anchor='w', pady=(16, 0))
 
     def settings_values(self):
-        return {'executable': self.executable.get().strip().strip('"'), 'port': self.port.get().strip(),
-                'preset': self.preset.get(), 'url': self.url.get().strip()}
+        return {'port': self.port.get().strip(), 'preset': self.preset.get(), 'url': self.url.get().strip()}
 
     def save_clicked(self):
         try:
             values = self.settings_values()
-            if values['preset'] not in PRESETS:
+            if values['preset'] not in PROFILES:
                 raise ValueError('Выберите стратегию из списка.')
             save_settings(values)
         except (ValueError, OSError) as exc:
@@ -257,67 +235,45 @@ class App(tk.Tk):
 
     def lock_settings(self, locked):
         state = 'disabled' if locked else 'normal'
-        for widget in (self.path_entry, self.browse_button, self.port_entry, self.save_button):
+        for widget in (self.port_entry, self.save_button):
             widget.config(state=state)
         self.preset_box.config(state='disabled' if locked else 'readonly')
 
     def start_proxy(self):
-        if self.proc is not None:
+        if self.proxy is not None:
             return
         values = self.settings_values()
         try:
             port = parse_port(values['port'])
-            if values['preset'] not in PRESETS:
+            if values['preset'] not in PROFILES:
                 raise ValueError('Выберите стратегию в настройках.')
-        except ValueError as exc:
-            messagebox.showerror('Проверьте настройки', str(exc), parent=self)
-            self.show_page('settings')
-            return
-        path = values['executable']
-        if not os.path.isfile(path):
-            messagebox.showerror('Файл не найден', 'Выберите существующий файл ciadpi.exe в настройках.', parent=self)
-            self.show_page('settings')
-            return
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-                probe.bind((HOST, port))
-        except OSError:
-            messagebox.showerror('Порт занят', f'{HOST}:{port} уже используется. Выберите другой порт.', parent=self)
-            self.show_page('settings')
-            return
-        try:
             save_settings(values)
-        except (ValueError, OSError) as exc:
-            messagebox.showerror('Не удалось сохранить настройки', str(exc), parent=self)
+            proxy = ProxyServer(port, values['preset'])
+            proxy.start()
+        except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
+            messagebox.showerror('Не удалось запустить прокси', str(exc), parent=self)
             return
-        args = [path, '--ip', HOST, '--port', str(port)] + PRESETS[values['preset']]
-        try:
-            self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        except OSError as exc:
-            messagebox.showerror('Ошибка запуска', str(exc), parent=self)
-            return
+        self.proxy = proxy
         self.active_port = port
         self.address.set(f'{HOST} : {port}')
         self.generation += 1
-        self.ready = False
-        self.deadline = time.monotonic() + 5
+        self.ready = True
         self.start_button.config(state='disabled')
         self.stop_button.config(state='normal')
+        self.check_button.config(state='normal' if not self.checking else 'disabled')
         self.lock_settings(True)
-        self.status.set('Запуск…')
-        self.status_hint.set('Ожидаем ответа локального прокси.')
+        self.status.set('Прокси запущен')
+        self.status_hint.set('Настройте браузер вручную, чтобы использовать прокси.')
+        self.status_label.config(fg=ACCENT)
         self.result.set('Пока нет результатов. Введите сайт и запустите проверку.')
 
     def stop_proxy(self):
-        proc = self.proc
-        self.proc = None
+        proxy, self.proxy = self.proxy, None
         self.ready = False
         self.active_port = None
         self.generation += 1
-        if proc and proc.poll() is None:
-            proc.terminate()
-            self.after(500, lambda: self.kill_if_running(proc))
+        if proxy:
+            proxy.stop()
         self.start_button.config(state='normal')
         self.stop_button.config(state='disabled')
         self.check_button.config(state='disabled')
@@ -326,42 +282,13 @@ class App(tk.Tk):
         self.status_hint.set('Прокси не запущен. Трафик не перенаправляется.')
         self.status_label.config(fg=TEXT)
 
-    @staticmethod
-    def kill_if_running(proc):
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait()
-
     def poll(self):
-        if self.proc:
-            code = self.proc.poll()
-            if code is not None:
-                self.proc = None
-                self.ready = False
-                self.active_port = None
-                self.generation += 1
-                self.start_button.config(state='normal')
-                self.stop_button.config(state='disabled')
-                self.check_button.config(state='disabled')
-                self.lock_settings(False)
-                self.status.set('Процесс остановлен')
-                self.status_hint.set(f'ByeDPI завершился с кодом {code}. Проверьте файл и стратегию.')
-                self.status_label.config(fg=AMBER)
-            elif not self.ready:
-                try:
-                    with socket.create_connection((HOST, self.active_port), timeout=0.1):
-                        pass
-                    self.ready = True
-                    self.status.set('Прокси запущен')
-                    self.status_hint.set('Настройте браузер вручную, чтобы использовать прокси.')
-                    self.status_label.config(fg=ACCENT)
-                    self.check_button.config(state='normal' if not self.checking else 'disabled')
-                except OSError:
-                    if time.monotonic() >= self.deadline:
-                        self.stop_proxy()
-                        self.status.set('Не удалось запустить')
-                        self.status_hint.set('ByeDPI не открыл порт. Проверьте файл и стратегию.')
-                        self.status_label.config(fg=AMBER)
+        if self.proxy and not self.proxy.is_alive():
+            error = self.proxy.error
+            self.stop_proxy()
+            self.status.set('Прокси остановлен')
+            self.status_hint.set(f'Ошибка ядра: {error}' if error else 'Ядро неожиданно остановилось.')
+            self.status_label.config(fg=AMBER)
         try:
             while True:
                 generation, result = self.results.get_nowait()
@@ -391,14 +318,8 @@ class App(tk.Tk):
         threading.Thread(target=run, daemon=True).start()
 
     def close(self):
-        proc = self.proc
-        if proc and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+        if self.proxy:
+            self.proxy.stop()
         self.destroy()
 
 

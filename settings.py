@@ -4,9 +4,8 @@ import os
 from pathlib import Path
 
 DEFAULTS = {
-    'executable': '',
     'port': '1080',
-    'preset': 'Windows: split + disorder',
+    'preset': 'TCP: разделение',
     'url': 'https://example.com/',
 }
 
@@ -47,7 +46,6 @@ def save_settings(values, path=None):
     data = {key: str(values.get(key, default)) for key, default in DEFAULTS.items()}
     data['port'] = str(parse_port(data['port']))
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Atomic replacement prevents a partially written settings file.
     temporary = path.with_name(path.name + '.tmp')
     try:
         temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
