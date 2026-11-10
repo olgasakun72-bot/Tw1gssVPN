@@ -13,6 +13,7 @@ import twigs_state
 import observer
 import privacy_text
 import local_assistant
+from pet_personality import Personality
 import json
 from twigs_panel import TwigsPanel
 from desktop_pet import DesktopPet
@@ -76,6 +77,7 @@ class App(tk.Tk):
         self.last_reaction_time = 0
         self.last_reaction_signature = None
         self.reaction_busy = False
+        self.pet_personality = Personality()
         self.pet_reaction = tk.StringVar(value='Твигс рядом.')
         self.animation_phase = 0
         self.page_generation = 0
@@ -620,11 +622,7 @@ class App(tk.Tk):
             twigs_state.interact(self.twigs, action)
         except ValueError as exc:
             return str(exc)
-        messages = {'feed': 'Мур! Спасибо за еду!', 'pet': 'Мррр… Как приятно!',
-                    'treat': 'Вкусняшка! Спасибо!', 'play': 'Ура, поиграем!',
-                    'dance': 'Танцую для тебя!', 'sleep': 'Спокойной ночи…',
-                    'wake': 'Доброе утро!'}
-        result = messages[action]
+        result = self.pet_personality.phrase(action, sleeping=self.twigs['pet'].get('sleeping', False))
         self.pet_reaction.set(result)
         self.react_pet(action)
         self.persist_twigs()
@@ -752,6 +750,8 @@ class App(tk.Tk):
                             self.observation_queue.put((token, {'reaction': ''}, str(exc)))
                     threading.Thread(target=react, daemon=True).start()
                 if self.current_snapshot != self.last_snapshot:
+                    if self.twigs['pet_enabled']:
+                        self.react_pet('music' if media.get('title') else 'observe')
                     self.twigs['observations'].append(self.current_snapshot)
                     self.twigs['observations'] = self.twigs['observations'][-100:]
                     self.persist_twigs()

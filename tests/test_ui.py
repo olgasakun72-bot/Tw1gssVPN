@@ -88,6 +88,8 @@ class WindowTests(unittest.TestCase):
                 self.assertFalse(app.twigs['observe'])
                 observe.assert_not_called()
                 desktop = app.desktop_pet_window
+                for name in ('neutral', 'happy', 'sleep', 'surprise', 'curious', 'shy'):
+                    self.assertIsNot(desktop.view.images[name], app.pet_image)
                 desktop.perform('pet')
                 self.assertEqual(app.twigs['pet']['actions'], 1)
                 self.assertEqual(desktop.view.current_action, 'pet')
@@ -96,6 +98,12 @@ class WindowTests(unittest.TestCase):
                 self.assertEqual(desktop.view.itemcget(desktop.view.sprite, 'image'), str(desktop.view.images['sleep']))
                 desktop.perform('wake')
                 self.assertFalse(app.twigs['pet']['sleeping'])
+                app.twigs['motion'] = False
+                desktop.perform('pet')
+                desktop.view.draw()
+                self.assertEqual(desktop.view.coords(desktop.view.sprite), [84.0, 83.0])
+                self.assertEqual(desktop.view.itemcget(desktop.view.particle, 'text'), '')
+                app.twigs['motion'] = True
                 app.twigs['observe'] = True
                 desktop.refresh()
                 self.assertIn('НАБЛЮДЕНИЕ', desktop.status.get())

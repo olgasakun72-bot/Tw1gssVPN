@@ -3,13 +3,16 @@ import math
 import time
 import tkinter as tk
 
+from pet_personality import Personality
+
 
 class MascotView(tk.Canvas):
     def __init__(self, parent, app, background='#11181a', **kwargs):
         super().__init__(parent, width=168, height=164, bg=background, highlightthickness=0, **kwargs)
         self.app = app
+        self.personality = Personality()
         self.images = {}
-        for mood in ('neutral', 'happy', 'sleep', 'surprise'):
+        for mood in ('neutral', 'happy', 'sleep', 'surprise', 'curious', 'shy'):
             try:
                 self.images[mood] = tk.PhotoImage(file=str(app.asset_base / 'assets' / 'twigs_frames' / (mood + '.png'))).subsample(2, 2)
             except tk.TclError:
@@ -18,9 +21,9 @@ class MascotView(tk.Canvas):
         self.particle = self.create_text(145, 35, text='', fill='#eda8ba', font=('Segoe UI', 18, 'bold'))
         self.current_action = ''
         self.until = 0.0
-        self.elapsed = 0
         self.timer = None
         self.bind('<Destroy>', self.on_destroy, add='+')
+        self.bind('<Enter>', self.on_hover, add='+')
         self.update_frame()
 
     def on_destroy(self, event):
@@ -31,46 +34,49 @@ class MascotView(tk.Canvas):
                 pass
             self.timer = None
 
+    def on_hover(self, event):
+        now = time.monotonic()
+        if (self.app.twigs['motion'] and not self.app.twigs['pet'].get('sleeping')
+                and now >= self.personality.until):
+            self.react('hover')
+
     def react(self, action):
         self.current_action = action
-        self.until = time.monotonic() + 2.2
+        self.personality.react(action, time.monotonic())
+        self.until = self.personality.until
         self.draw()
 
     def draw(self):
         pet = self.app.twigs['pet']
         now = time.monotonic()
-        active = self.current_action if now < self.until else ''
         motion = self.app.twigs['motion']
-        if pet.get('sleeping'):
-            mood = 'sleep'
-        elif active in ('feed', 'pet', 'play', 'treat', 'dance', 'proxy_on', 'reply'):
-            mood = 'happy'
-        elif active in ('wake', 'proxy_error') or pet['hunger'] <= 20:
-            mood = 'surprise'
-        elif pet['energy'] <= 15 or (motion and self.elapsed % 65 in (60, 61)):
-            mood = 'sleep'
-        else:
-            mood = 'neutral'
+        mood, active = self.personality.frame(pet, motion, now)
         self.itemconfigure(self.sprite, image=self.images[mood])
-        x, y = 84, 83
+        x, y = 84.0, 83.0
         if motion:
-            y += math.sin(self.elapsed / 5) * (3 if active in ('play', 'dance') else 1.4)
-            if active == 'dance':
-                x += math.sin(self.elapsed / 2) * 7
-            if active == 'play':
-                y -= abs(math.sin(self.elapsed / 3)) * 9
+            # Slow breathing plus small, distinct gestures. All motion is visual only.
+            y += math.sin(now * 1.15) * (0.7 if pet.get('sleeping') else 1.3)
+            if active in ('look', 'hover'):
+                x += math.sin(now * 2.0) * 2.5
+            elif active == 'settle':
+                y += math.sin(now * 2.3) * 1.8
+            elif active == 'sway':
+                x += math.sin(now * 1.8) * 2
+            elif active == 'dance':
+                x += math.sin(now * 5) * 7
+                y += math.sin(now * 5) * 3
+            elif active == 'play':
+                y -= abs(math.sin(now * 4)) * 9
+            elif active in ('pet', 'treat') and not pet.get('sleeping'):
+                x += math.sin(now * 3) * 2
         self.coords(self.sprite, x, y)
         mark = {'pet': '♥', 'feed': '♥', 'treat': '♥', 'play': '✦', 'dance': '♪',
                 'sleep': 'z', 'wake': '✦', 'proxy_on': '✦', 'reply': '♥'}.get(active, '')
-        self.itemconfigure(self.particle, text=mark)
-        if mark:
-            self.coords(self.particle, 145, 35 - (self.elapsed % 14 if motion else 0))
+        # Suppress decorative motion/particles in reduced-motion mode.
+        self.itemconfigure(self.particle, text=mark if motion else '')
+        if mark and motion:
+            self.coords(self.particle, 145, 35 - (now * 8 % 14))
 
     def update_frame(self):
-        self.elapsed += 1
-        if (self.app.twigs['motion'] and not self.app.twigs['pet'].get('sleeping')
-                and self.elapsed % 180 == 0 and time.monotonic() >= self.until):
-            # A purely visual idle reaction; it never changes the pet's stats.
-            self.react('dance' if self.elapsed % 360 == 0 else 'wake')
         self.draw()
-        self.timer = self.after(100 if self.app.twigs['motion'] else 350, self.update_frame)
+        self.timer = self.after(50 if self.app.twigs['motion'] else 350, self.update_frame)
