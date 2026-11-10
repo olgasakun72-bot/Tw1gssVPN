@@ -11,6 +11,7 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 import local_assistant
 import observer
 import twigs_state
+from mascot import MascotView
 
 
 class TwigsPanel(tk.Toplevel):
@@ -50,26 +51,29 @@ class TwigsPanel(tk.Toplevel):
 
     def make_pet(self):
         self.header(self.pet_tab, 'Твигс', 'Питомец отдыхает, пока приложение закрыто. Уход и разговоры хранятся локально.')
-        self.image = self.app.pet_image
-        tk.Label(self.pet_tab, image=self.image, bg='#11181a', borderwidth=0).pack(anchor='w')
+        self.pet_view = MascotView(self.pet_tab, self.app, background='#1b2729')
+        self.pet_view.pack(anchor='w')
         self.pet_info = tk.StringVar()
-        ttk.Label(self.pet_tab, textvariable=self.pet_info, font=('Segoe UI', 11), justify='left').pack(anchor='w', pady=12)
+        ttk.Label(self.pet_tab, textvariable=self.pet_info, font=('Segoe UI', 11), justify='left').pack(anchor='w', pady=8)
         row = ttk.Frame(self.pet_tab)
         row.pack(anchor='w')
-        for label, action in [('Покормить', 'feed'), ('Погладить', 'pet'), ('Поиграть', 'play')]:
-            ttk.Button(row, text=label, command=lambda a=action: self.do_pet(a)).pack(side='left', padx=(0, 8))
+        for label, action in [('Покормить', 'feed'), ('Погладить', 'pet'), ('Поиграть', 'play'), ('Угостить', 'treat')]:
+            ttk.Button(row, text=label, command=lambda a=action: self.do_pet(a)).pack(side='left', padx=(0, 6))
+        row = ttk.Frame(self.pet_tab)
+        row.pack(anchor='w', pady=(6, 0))
+        for label, action in [('Потанцевать', 'dance'), ('Уложить спать', 'sleep'), ('Разбудить', 'wake')]:
+            ttk.Button(row, text=label, command=lambda a=action: self.do_pet(a)).pack(side='left', padx=(0, 6))
         self.pet_comment = self.app.pet_reaction
         ttk.Label(self.pet_tab, textvariable=self.pet_comment, wraplength=620).pack(anchor='w', pady=16)
         ttk.Label(self.pet_tab, text='Это игровой режим, а не показания реального животного.', wraplength=620).pack(anchor='w')
 
     def refresh_pet(self):
         p = self.app.twigs['pet']
-        self.pet_info.set(f"Сытость  {p['hunger']} / 100     Настроение  {p['mood']} / 100     Энергия  {p['energy']} / 100\nВзаимодействий: {p['actions']}")
+        self.pet_info.set(f"Сытость  {p['hunger']} / 100     Настроение  {p['mood']} / 100     Энергия  {p['energy']} / 100\n{'Спит' if p.get('sleeping') else 'Бодрствует'}  ·  Взаимодействий: {p['actions']}")
 
     def do_pet(self, action):
-        twigs_state.interact(self.app.twigs, action)
-        self.pet_comment.set({'feed': 'Мур! Спасибо за угощение.', 'pet': 'Мррр… Это приятно!', 'play': 'Ура, поиграли!'}[action])
-        self.app.persist_twigs()
+        result = self.app.interact_pet(action)
+        self.pet_comment.set(result)
         self.refresh_pet()
 
     def make_chat(self):
@@ -194,10 +198,12 @@ class TwigsPanel(tk.Toplevel):
         self.header(self.prefs_tab, 'Внешний вид и звук', 'Настройки действуют на этом устройстве. Отключение эффектов не отключает прокси.')
         for key, label in [('splash', 'Показывать заставку при запуске'), ('motion', 'Анимации интерфейса'),
                            ('sound', 'Фирменные звуки'), ('pet_enabled', 'Показывать питомца'),
+                           ('desktop_pet', 'Твигс на рабочем столе при сворачивании'),
+                           ('desktop_reactions', 'Показывать реплики на рабочем столе (могут быть личными)'),
                            ('auto_react', 'Автоматические реакции локального ИИ')]:
             var = tk.BooleanVar(value=self.app.twigs[key])
             self.vars[key] = var
-            ttk.Checkbutton(self.prefs_tab, text=label, variable=var, command=self.save_preferences).pack(anchor='w', pady=5)
+            ttk.Checkbutton(self.prefs_tab, text=label, variable=var, command=self.save_preferences).pack(anchor='w', pady=3)
         ttk.Separator(self.prefs_tab).pack(fill='x', pady=10)
         ttk.Label(self.prefs_tab, text='Цветовая тема', font=('Segoe UI', 11, 'bold')).pack(anchor='w')
         row = ttk.Frame(self.prefs_tab)

@@ -14,12 +14,14 @@ DEFAULT = {
     'motion': True,
     'sound': False,
     'pet_enabled': True,
+    'desktop_pet': True,
+    'desktop_reactions': False,
     'observe': False,
     'auto_react': True,
     'theme': 'Зелёная',
     'colors': {'background': '#11181a', 'surface': '#1b2729', 'text': '#eaf0eb', 'accent': '#b6d690'},
     'model': '',
-    'pet': {'hunger': 75, 'mood': 75, 'energy': 75, 'actions': 0},
+    'pet': {'hunger': 75, 'mood': 75, 'energy': 75, 'actions': 0, 'sleeping': False},
     'chat': [],
     'observations': [],
 }
@@ -34,7 +36,7 @@ def validated(data):
     result = copy.deepcopy(DEFAULT)
     if not isinstance(data, dict):
         return result
-    for key in ('terms_seen', 'splash', 'motion', 'sound', 'pet_enabled', 'observe', 'auto_react'):
+    for key in ('terms_seen', 'splash', 'motion', 'sound', 'pet_enabled', 'desktop_pet', 'desktop_reactions', 'observe', 'auto_react'):
         if isinstance(data.get(key), bool):
             result[key] = data[key]
     if data.get('theme') in ('Зелёная', 'Синяя', 'Красная', 'Монохромная', 'Своя'):
@@ -57,6 +59,8 @@ def validated(data):
             value = pet.get(key)
             if isinstance(value, int) and not isinstance(value, bool):
                 result['pet'][key] = max(0, min(value, 1_000_000 if key == 'actions' else 100))
+    if isinstance(pet, dict) and isinstance(pet.get('sleeping'), bool):
+        result['pet']['sleeping'] = pet['sleeping']
     for key in ('chat', 'observations'):
         if isinstance(data.get(key), list):
             result[key] = [str(item)[:2000] for item in data[key][-100:] if isinstance(item, str)]
@@ -85,20 +89,38 @@ def save(data, file=None):
 
 
 def interact(data, action):
-    effects = {'feed': (18, 3, 0), 'pet': (0, 12, 0), 'play': (-4, 15, -8)}
+    effects = {'feed': (18, 3, 0), 'pet': (0, 12, 0), 'play': (-4, 15, -8),
+               'treat': (8, 8, 0), 'dance': (-2, 10, -5), 'sleep': (0, 0, 0), 'wake': (0, 0, 0)}
     if action not in effects:
         raise ValueError('Неизвестное действие')
     pet = data['pet']
+    if pet.get('sleeping') and action not in ('wake', 'sleep', 'pet'):
+        raise ValueError('Твигс спит. Сначала разбудите её.')
+    if action == 'sleep':
+        pet['sleeping'] = True
+    elif action == 'wake':
+        pet['sleeping'] = False
     for key, delta in zip(('hunger', 'mood', 'energy'), effects[action]):
         pet[key] = max(0, min(100, pet[key] + delta))
     pet['actions'] += 1
+
+
+def tick(data):
+    """Advance one minute of open-app time; never run on closed-app time."""
+    pet = data['pet']
+    pet['hunger'] = max(0, pet['hunger'] - 1)
+    if pet.get('sleeping'):
+        pet['energy'] = min(100, pet['energy'] + 4)
+    else:
+        pet['energy'] = max(0, pet['energy'] - 1)
+        pet['mood'] = max(0, pet['mood'] - 1)
 
 
 def export_data(data, include_settings=True, include_chat=False):
     data = validated(data)
     result = {'format': 'tw1gss-pet-v1', 'pet': data['pet']}
     if include_settings:
-        result['preferences'] = {key: data[key] for key in ('splash', 'motion', 'sound', 'pet_enabled', 'theme', 'colors', 'model')}
+        result['preferences'] = {key: data[key] for key in ('splash', 'motion', 'sound', 'pet_enabled', 'desktop_pet', 'desktop_reactions', 'theme', 'colors', 'model')}
     if include_chat:
         result['chat'] = data['chat']
         result['observations'] = data['observations']
@@ -112,7 +134,7 @@ def import_data(data, current):
     updated['pet'] = data['pet']
     prefs = data.get('preferences')
     if isinstance(prefs, dict):
-        for key in ('splash', 'motion', 'sound', 'pet_enabled', 'theme', 'colors', 'model'):
+        for key in ('splash', 'motion', 'sound', 'pet_enabled', 'desktop_pet', 'desktop_reactions', 'theme', 'colors', 'model'):
             if key in prefs:
                 updated[key] = prefs[key]
     for key in ('chat', 'observations'):
