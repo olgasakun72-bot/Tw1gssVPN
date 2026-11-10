@@ -29,7 +29,8 @@ jobs:
       - run: python -m compileall -q tw1gss.py ui_helpers.py engine.py settings.py proxy_check.py twigs_panel.py twigs_state.py local_assistant.py observer.py privacy_text.py
       - name: Smoke test desktop interface
         if: runner.os == 'Windows'
-        run: python -c "import copy, tw1gss, twigs_state; twigs_state.load = lambda: {**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}; twigs_state.save = lambda value: None; app = tw1gss.App(); app.update(); app.show_page('settings'); app.update(); app.show_page('help'); app.update(); app.open_twigs(); app.update(); app.twigs_window.close(); app.close()"
+        run: >-
+          python -c "import copy, tw1gss, twigs_state; twigs_state.load = lambda: {**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}; twigs_state.save = lambda value: None; app = tw1gss.App(); app.update(); app.show_page('settings'); app.update(); app.show_page('help'); app.update(); app.open_twigs(); app.update(); app.twigs_window.close(); app.close()"
   build:
     runs-on: windows-latest
     needs: test
