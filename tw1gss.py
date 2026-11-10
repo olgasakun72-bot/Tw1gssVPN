@@ -1,11 +1,20 @@
 """Tw1gss DPI: desktop interface for a local experimental SOCKS5 proxy."""
 import http.client
+import math
+import time
 import queue
 import sys
 import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
+
+import twigs_state
+import observer
+import privacy_text
+import local_assistant
+import json
+from twigs_panel import TwigsPanel
 
 from engine import HOST, PROFILES, ProxyServer
 from proxy_check import check_https
@@ -37,17 +46,35 @@ PROFILE_DESCRIPTIONS = {
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title('Tw1gss DPI')
+        self.title('Tw1gss')
         self.geometry('1080x740')
         self.minsize(900, 650)
         self.configure(bg=BG)
         self.proxy = None
+        self.pending_proxy = None
+        self.start_results = queue.Queue()
+        self.closing = threading.Event()
         self.active_port = None
         self.active_preset = None
         self.ready = False
         self.checking = False
         self.results = queue.Queue()
         self.generation = 0
+        self.twigs = twigs_state.load()
+        self.twigs_window = None
+        self.theme_colors = dict(twigs_state.DEFAULT['colors'])
+        self.observation_queue = queue.Queue()
+        self.observation_generation = 0
+        self.observation_busy = False
+        self.current_snapshot = ''
+        self.last_snapshot = ''
+        self.last_observation_time = 0
+        self.last_reaction_time = 0
+        self.last_reaction_signature = None
+        self.reaction_busy = False
+        self.pet_reaction = tk.StringVar(value='Твигс рядом.')
+        self.animation_phase = 0
+        self.page_generation = 0
         self.nav_buttons = {}
         self.pages = {}
         values = load_settings()
@@ -65,6 +92,11 @@ class App(tk.Tk):
         self.result = tk.StringVar(value='Запустите прокси, чтобы проверить HTTPS-сайт.')
         self.settings_note = tk.StringVar(value='Изменения применятся при запуске прокси.')
         self.profile_description = tk.StringVar(value=PROFILE_DESCRIPTIONS.get(self.preset.get(), ''))
+        self.asset_base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+        try:
+            self.pet_image = tk.PhotoImage(file=str(self.asset_base / 'assets' / 'twigs.png')).subsample(2, 2)
+        except tk.TclError:
+            self.pet_image = tk.PhotoImage(width=1, height=1)
         self.configure_styles()
         self.build_ui()
         self.port.trace_add('write', self.settings_changed)
@@ -72,10 +104,28 @@ class App(tk.Tk):
         self.show_page('overview')
         self.protocol('WM_DELETE_WINDOW', self.close)
         self.after(200, self.poll)
+        self.after(60000, self.pet_tick)
+        self.after(2000, self.poll_observation)
+        self.update_twigs_visibility()
+        self.after(50, lambda: self.set_theme(self.twigs['theme'], persist=False))
+        if self.twigs['splash']:
+            self.withdraw()
+            self.after(0, self.show_splash)
+        else:
+            self.after(400, self.show_terms)
 
     def configure_styles(self):
         style = ttk.Style(self)
         style.theme_use('clam')
+        style.configure('TFrame', background=SURFACE)
+        style.configure('TLabel', background=SURFACE, foreground=TEXT, font=(FONT, 10))
+        style.configure('TButton', background='#30403e', foreground=TEXT, font=(FONT, 10), padding=6)
+        style.map('TButton', background=[('active', '#405650')], foreground=[('disabled', MUTED)])
+        style.configure('TCheckbutton', background=SURFACE, foreground=TEXT, font=(FONT, 10))
+        style.map('TCheckbutton', background=[('active', SURFACE)])
+        style.configure('TNotebook', background=BG, borderwidth=0)
+        style.configure('TNotebook.Tab', background=SURFACE, foreground=TEXT, padding=(12, 8))
+        style.map('TNotebook.Tab', background=[('selected', '#3b5048')])
         style.configure('DPI.TCombobox', fieldbackground=FIELD, background=SURFACE,
                         foreground=TEXT, arrowcolor=TEXT, bordercolor=BORDER,
                         lightcolor=BORDER, darkcolor=BORDER, padding=9)
@@ -98,11 +148,25 @@ class App(tk.Tk):
 
     def button(self, parent, text, command, primary=False, **kwargs):
         bg, fg = (ACCENT, DARK) if primary else ('#30403e', TEXT)
-        return tk.Button(parent, text=text, command=command, font=(FONT, 10, 'bold'),
-                         bg=bg, fg=fg, activebackground='#cee9ac' if primary else '#3d514e',
-                         activeforeground=fg, disabledforeground='#789087',
-                         relief='flat', borderwidth=0, padx=15, pady=9,
-                         cursor='hand2', highlightthickness=0, **kwargs)
+        widget = tk.Button(parent, text=text, command=command, font=(FONT, 10, 'bold'),
+                           bg=bg, fg=fg, activebackground='#cee9ac' if primary else '#3d514e',
+                           activeforeground=fg, disabledforeground='#789087',
+                           relief='flat', borderwidth=0, padx=15, pady=9,
+                           cursor='hand2', highlightthickness=0, **kwargs)
+        previous = [None]
+        def enter(event):
+            if self.twigs['motion'] and str(widget['state']) != 'disabled':
+                previous[0] = widget.cget('bg')
+                rgb = widget.winfo_rgb(previous[0])
+                rgb = tuple(min(255, int(c / 257 * 1.12)) for c in rgb)
+                widget.config(bg='#%02x%02x%02x' % rgb)
+        def leave(event):
+            if previous[0] is not None:
+                widget.config(bg=previous[0])
+                previous[0] = None
+        widget.bind('<Enter>', enter, add='+')
+        widget.bind('<Leave>', leave, add='+')
+        return widget
 
     def entry(self, parent, variable, **kwargs):
         return tk.Entry(parent, textvariable=variable, font=(FONT, 11), bg=FIELD, fg=TEXT,
@@ -119,18 +183,14 @@ class App(tk.Tk):
         sidebar.pack_propagate(False)
         brand = tk.Frame(sidebar, bg=SIDE)
         brand.pack(fill='x', padx=23, pady=(24, 30))
-        base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-        try:
-            self.brand_image = tk.PhotoImage(file=str(base / 'assets' / 'logo.png')).subsample(5, 5)
-            tk.Label(brand, image=self.brand_image, bg=SIDE, borderwidth=0).pack(anchor='w')
-            self.iconphoto(True, self.brand_image)
-        except tk.TclError:
-            self.label(brand, 'T /', 17, ACCENT, True).pack(anchor='w')
+        self.brand_image = self.pet_image.subsample(2, 2)
+        tk.Label(brand, image=self.brand_image, bg=SIDE, borderwidth=0).pack(anchor='w')
+        self.iconphoto(True, self.brand_image)
         self.label(brand, 'TW1GSS', 16, TEXT, True).pack(anchor='w', pady=(8, 0))
         self.label(brand, 'LOCAL CONNECTION TOOL', 8, MUTED, True).pack(anchor='w', pady=(2, 0))
         self.label(sidebar, 'МЕНЮ', 8, DIM, True).pack(anchor='w', padx=24, pady=(0, 8))
-        for key, name in [('overview', '01    Обзор'), ('settings', '02    Настройки'), ('help', '03    Подключение')]:
-            button = tk.Button(sidebar, text=name, command=lambda k=key: self.show_page(k), anchor='w',
+        for key, name in [('overview', '01    Обзор'), ('settings', '02    Настройки'), ('help', '03    Подключение'), ('twigs', '04    Твигс')]:
+            button = tk.Button(sidebar, text=name, command=lambda k=key: self.open_twigs() if k == 'twigs' else self.show_page(k), anchor='w',
                                font=(FONT, 10, 'bold'), relief='flat', borderwidth=0,
                                padx=23, pady=12, cursor='hand2', highlightthickness=0)
             button.pack(fill='x', pady=1)
@@ -140,6 +200,12 @@ class App(tk.Tk):
         tk.Frame(foot, height=1, bg=BORDER).pack(fill='x', pady=(0, 14))
         self.label(foot, size=8, color=MUTED, bold=True, textvariable=self.sidebar_status).pack(anchor='w')
         self.label(foot, 'Локальный SOCKS5', 9, DIM).pack(anchor='w', pady=(4, 0))
+        self.observation_label = self.label(foot, 'НАБЛЮДЕНИЕ ВКЛЮЧЕНО', 8, AMBER, True)
+        if self.twigs['observe']:
+            self.observation_label.pack(anchor='w', pady=(8, 0))
+        self.pet_footer = self.label(foot, size=9, color=MUTED, textvariable=self.pet_reaction, wraplength=155)
+        if self.twigs['pet_enabled']:
+            self.pet_footer.pack(anchor='w', pady=(10, 0))
 
         content = tk.Frame(self, bg=BG)
         content.pack(side='left', fill='both', expand=True, padx=32, pady=25)
@@ -150,6 +216,7 @@ class App(tk.Tk):
         self.build_help(self.pages['help'])
 
     def show_page(self, key):
+        self.page_generation += 1
         for name, page in self.pages.items():
             page.pack_forget()
             selected = name == key
@@ -157,6 +224,8 @@ class App(tk.Tk):
                                           fg=ACCENT if selected else MUTED,
                                           activebackground='#2b3a37', activeforeground=ACCENT)
         self.pages[key].pack(fill='both', expand=True)
+        if self.twigs['motion']:
+            self.animate_page(self.pages[key], self.page_generation)
 
     def heading(self, parent, number, title, subtitle):
         header = tk.Frame(parent, bg=BG)
@@ -228,7 +297,8 @@ class App(tk.Tk):
         self.indicator.delete('all')
         color = ACCENT if running else DIM
         self.indicator.create_oval(2, 2, 42, 42, outline=BORDER, width=2)
-        self.indicator.create_oval(14, 14, 30, 30, fill=color, outline='')
+        size = 8 + (3 * (1 + math.sin(self.animation_phase * math.pi / 12)) if running and self.twigs['motion'] else 0)
+        self.indicator.create_oval(22-size, 22-size, 22+size, 22+size, fill=color, outline='')
 
     def build_settings(self, page):
         self.heading(page, '02', 'Настройки', 'Стратегия и порт применяются при следующем запуске')
@@ -256,6 +326,7 @@ class App(tk.Tk):
         self.save_button.pack(side='left')
         self.label(bottom, size=9, color=MUTED, textvariable=self.settings_note, wraplength=410).pack(side='left', padx=13)
         self.label(page, 'Настройки хранятся только на этом устройстве.', 9, MUTED).pack(anchor='w', pady=(15, 0))
+        self.button(page, 'Оформление, звуки и Твигс  →', self.open_preferences).pack(anchor='w', pady=(10, 0))
 
     def build_help(self, page):
         self.heading(page, '03', 'Подключение', 'Прокси не изменяет системные настройки автоматически')
@@ -345,7 +416,7 @@ class App(tk.Tk):
             self.start_proxy()
 
     def start_proxy(self):
-        if self.proxy is not None:
+        if self.proxy is not None or self.pending_proxy is not None:
             return
         values = self.settings_values()
         try:
@@ -355,9 +426,41 @@ class App(tk.Tk):
             save_settings(values)
             self.saved_settings = values
             proxy = ProxyServer(port, values['preset'])
-            proxy.start()
         except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
+            self.play_sound('error')
             messagebox.showerror('Не удалось запустить прокси', start_error_message(exc, values['port']), parent=self)
+            return
+        self.pending_proxy = proxy
+        self.primary_button.config(text='Запуск…', state='disabled')
+        self.status.set('Запускаем прокси…')
+        self.status_hint.set('Ожидаем запуска локального сервера.')
+        self.lock_settings(True)
+        def work():
+            error = None
+            try:
+                proxy.start()
+            except Exception as exc:
+                error = exc
+            if self.closing.is_set():
+                proxy.stop()
+            else:
+                self.start_results.put((proxy, values, port, error))
+        threading.Thread(target=work, daemon=True).start()
+
+    def finish_start(self, proxy, values, port, error):
+        if self.pending_proxy is not proxy:
+            proxy.stop()
+            return
+        self.pending_proxy = None
+        self.primary_button.config(state='normal')
+        if error is not None:
+            self.lock_settings(False)
+            self.status.set('Прокси выключен')
+            self.status_hint.set('Проверьте порт или попробуйте другой.')
+            self.primary_button.config(text='Запустить прокси')
+            self.draw_indicator(False)
+            self.play_sound('error')
+            messagebox.showerror('Не удалось запустить прокси', start_error_message(error, port), parent=self)
             return
         self.proxy = proxy
         self.active_port = port
@@ -375,6 +478,7 @@ class App(tk.Tk):
         self.sidebar_status.set('ПРОКСИ ЗАПУЩЕН')
         self.status_hint.set('Подключите браузер к активному адресу ниже.')
         self.status_label.config(fg=ACCENT)
+        self.play_sound('on')
         self.draw_indicator(True)
         self.result.set('Введите HTTPS-адрес и нажмите «Проверить».')
         self.result_label.config(fg=MUTED)
@@ -387,6 +491,7 @@ class App(tk.Tk):
         self.generation += 1
         if proxy:
             proxy.stop()
+            self.play_sound('off')
         self.primary_button.config(text='Запустить прокси')
         for button in (self.copy_address_button, self.copy_help_button, self.brave_button, self.check_button):
             button.config(state='disabled')
@@ -403,6 +508,19 @@ class App(tk.Tk):
         self.result_label.config(fg=MUTED)
 
     def poll(self):
+        try:
+            while True:
+                self.finish_start(*self.start_results.get_nowait())
+        except queue.Empty:
+            pass
+        if self.pending_proxy and self.twigs['motion']:
+            self.animation_phase = (self.animation_phase + 1) % 24
+            self.indicator.delete('all')
+            self.indicator.create_arc(3, 3, 41, 41, start=self.animation_phase * 15, extent=110,
+                                      outline=ACCENT, style='arc', width=3)
+        if self.ready and self.twigs['motion']:
+            self.animation_phase = (self.animation_phase + 1) % 24
+            self.draw_indicator(True)
         if self.proxy and not self.proxy.is_alive():
             error = self.proxy.error
             self.stop_proxy()
@@ -416,6 +534,8 @@ class App(tk.Tk):
                 if generation == self.generation:
                     self.result.set(result)
                     self.result_label.config(fg=ACCENT if success else AMBER)
+                    if not success:
+                        self.play_sound('error')
                 if self.ready:
                     self.check_button.config(state='normal')
         except queue.Empty:
@@ -429,6 +549,8 @@ class App(tk.Tk):
         self.check_button.config(state='disabled')
         self.result.set('Проверяем соединение…')
         self.result_label.config(fg=MUTED)
+        if self.twigs['motion']:
+            self.animate_check(self.generation, 0)
         url, generation, port = self.url.get(), self.generation, self.active_port
         def run():
             try:
@@ -441,7 +563,298 @@ class App(tk.Tk):
             self.results.put((generation, success, result))
         threading.Thread(target=run, daemon=True).start()
 
+    def animate_check(self, generation, frame):
+        if not self.checking or generation != self.generation:
+            return
+        self.result.set('Проверяем соединение' + '.' * (frame % 4))
+        self.after(300, lambda: self.animate_check(generation, frame + 1))
+
+    def persist_twigs(self):
+        try:
+            twigs_state.save(self.twigs)
+        except OSError as exc:
+            # Never silently claim sensitive data or settings were saved.
+            messagebox.showerror('Не удалось сохранить данные Твигса', str(exc), parent=self)
+
+    def update_twigs_visibility(self):
+        button = self.nav_buttons.get('twigs')
+        if button:
+            if self.twigs['pet_enabled']:
+                button.pack(fill='x', pady=1)
+            else:
+                button.pack_forget()
+        if self.twigs_window and self.twigs_window.winfo_exists():
+            self.twigs_window.obs_status.set('Наблюдение включено' if self.twigs['observe'] else 'Наблюдение выключено')
+        if self.twigs['observe']:
+            self.observation_label.pack(anchor='w', pady=(8, 0))
+        else:
+            self.observation_label.pack_forget()
+        if self.twigs['pet_enabled']:
+            self.pet_footer.pack(anchor='w', pady=(10, 0))
+        else:
+            self.pet_footer.pack_forget()
+
+    def open_twigs(self):
+        if self.twigs_window and self.twigs_window.winfo_exists():
+            self.twigs_window.lift()
+        else:
+            self.twigs_window = TwigsPanel(self)
+
+    def open_preferences(self):
+        self.open_twigs()
+        self.twigs_window.tabs.select(self.twigs_window.prefs_tab)
+
+    def observation_changed(self):
+        self.observation_generation += 1
+        if not self.twigs['observe']:
+            self.current_snapshot = ''
+            self.last_snapshot = ''
+        self.update_twigs_visibility()
+        if self.twigs['observe']:
+            self.observe_now()
+
+    def observe_now(self):
+        if not self.twigs['observe'] or self.observation_busy:
+            return
+        self.observation_busy = True
+        generation = self.observation_generation
+        self.last_observation_time = time.monotonic()
+        def work():
+            try:
+                self.observation_queue.put((generation, observer.snapshot(), None))
+            except Exception as exc:
+                self.observation_queue.put((generation, None, str(exc)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def poll_observation(self):
+        try:
+            while True:
+                generation, data, error = self.observation_queue.get_nowait()
+                if isinstance(data, dict) and 'reaction' in data:
+                    self.reaction_busy = False
+                    if generation == self.observation_generation and self.twigs['observe'] and not error:
+                        text = str(data['reaction'])[:1000]
+                        self.pet_reaction.set('Твигс: ' + text)
+                        self.twigs['chat'].append('Твигс: ' + text)
+                        self.twigs['chat'] = self.twigs['chat'][-100:]
+                        self.persist_twigs()
+                        if self.twigs_window and self.twigs_window.winfo_exists():
+                            self.twigs_window.append_chat('Твигс: ' + text, persist=False)
+                    continue
+                self.observation_busy = False
+                if generation != self.observation_generation or not self.twigs['observe']:
+                    continue
+                if error:
+                    if self.twigs_window and self.twigs_window.winfo_exists():
+                        self.twigs_window.obs_status.set('Ошибка наблюдения: ' + error)
+                    continue
+                self.current_snapshot = json.dumps({'media': data.get('media'),
+                                                       'titles': data.get('titles', [])[:20],
+                                                       'processes': data.get('processes', [])[:40]},
+                                                      ensure_ascii=False)[:3000]
+                media = data.get('media') or {}
+                if media.get('title'):
+                    self.pet_reaction.set('Твигс: слушаем ' + str(media['title'])[:55])
+                elif self.twigs['pet_enabled']:
+                    self.pet_reaction.set('Твигс: я рядом!')
+                signature = (media.get('title'), media.get('artist'), tuple(sorted(data.get('titles', []))))
+                if (self.twigs['pet_enabled'] and self.twigs.get('auto_react') and self.twigs['model']
+                        and signature != self.last_reaction_signature and not self.reaction_busy
+                        and time.monotonic() - self.last_reaction_time >= 90):
+                    self.last_reaction_signature = signature
+                    self.last_reaction_time = time.monotonic()
+                    self.reaction_busy = True
+                    context, model, token = self.current_snapshot, self.twigs['model'], self.observation_generation
+                    def react():
+                        try:
+                            response = local_assistant.chat(model, [('user', 'Коротко и дружелюбно прокомментируй контекст. Не выдумывай детали.')], context)
+                            self.observation_queue.put((token, {'reaction': response}, None))
+                        except Exception as exc:
+                            self.observation_queue.put((token, {'reaction': ''}, str(exc)))
+                    threading.Thread(target=react, daemon=True).start()
+                if self.current_snapshot != self.last_snapshot:
+                    self.twigs['observations'].append(self.current_snapshot)
+                    self.twigs['observations'] = self.twigs['observations'][-100:]
+                    self.persist_twigs()
+                    self.last_snapshot = self.current_snapshot
+                if self.twigs_window and self.twigs_window.winfo_exists():
+                    media = data.get('media') or {}
+                    self.twigs_window.obs_status.set(f'Наблюдение включено • окон: {len(data["titles"])} • трек: {media.get("title") or "нет данных"}')
+        except queue.Empty:
+            pass
+        if self.twigs['observe'] and not self.observation_busy and time.monotonic() - self.last_observation_time >= 30:
+            self.observe_now()
+        self.after(1000, self.poll_observation)
+
+    def pet_tick(self):
+        if self.twigs['pet_enabled']:
+            pet = self.twigs['pet']
+            pet['hunger'] = max(0, pet['hunger'] - 1)
+            pet['mood'] = max(0, pet['mood'] - 1)
+            pet['energy'] = min(100, pet['energy'] + 1)
+            self.persist_twigs()
+            if self.twigs_window and self.twigs_window.winfo_exists():
+                self.twigs_window.refresh_pet()
+        self.after(60000, self.pet_tick)
+
+    def play_sound(self, name):
+        if not self.twigs['sound'] or sys.platform != 'win32':
+            return
+        try:
+            import winsound
+            winsound.PlaySound(str(self.asset_base / 'assets' / 'sounds' / (name + '.wav')),
+                               winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        except (OSError, RuntimeError):
+            pass
+
+    def animate_page(self, page, generation):
+        # A brief text reveal; never delays navigation or changes proxy state.
+        labels = []
+        def collect(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, tk.Label):
+                    try:
+                        labels.append((child, child.cget('fg'), child.cget('bg')))
+                    except tk.TclError:
+                        pass
+                collect(child)
+        collect(page)
+        def frame(step):
+            if generation != self.page_generation or not self.winfo_exists():
+                return
+            amount = min(1, step / 5)
+            for label, foreground, background in labels:
+                try:
+                    fg = label.winfo_rgb(foreground)
+                    bg = label.winfo_rgb(background)
+                    rgb = tuple(int((b * (1 - amount) + f * amount) / 257) for f, b in zip(fg, bg))
+                    label.config(fg='#%02x%02x%02x' % rgb)
+                except tk.TclError:
+                    pass
+            if step < 5:
+                self.after(25, lambda: frame(step + 1))
+        frame(1)
+
+    def set_theme(self, theme, key=None, color=None, persist=True):
+        palettes = {
+            'Зелёная': {'background': '#11181a', 'surface': '#1b2729', 'text': '#eaf0eb', 'accent': '#b6d690'},
+            'Синяя': {'background': '#101825', 'surface': '#1c2b3c', 'text': '#edf4ff', 'accent': '#8fc9ff'},
+            'Красная': {'background': '#201417', 'surface': '#342124', 'text': '#fff1f0', 'accent': '#ffaaa0'},
+            'Монохромная': {'background': '#171717', 'surface': '#292929', 'text': '#f2f2f2', 'accent': '#d1d1d1'},
+        }
+        new = dict(self.twigs['colors'] if theme == 'Своя' else palettes.get(theme, palettes['Зелёная']))
+        if key and color:
+            new[key] = color
+        def luminance(hexcolor):
+            values = [int(hexcolor[i:i+2], 16) / 255 for i in (1, 3, 5)]
+            values = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in values]
+            return .2126 * values[0] + .7152 * values[1] + .0722 * values[2]
+        a, b = sorted((luminance(new['text']), luminance(new['surface'])))
+        if key and (b + .05) / (a + .05) < 4.5:
+            if not messagebox.askyesno('Низкий контраст', 'Текст может быть плохо виден. Применить цвет? Можно сбросить тему в настройках.', parent=self):
+                return
+        old = self.theme_colors
+        replacements = {old['background'].lower(): new['background'], old['surface'].lower(): new['surface'],
+                        old['text'].lower(): new['text'], old['accent'].lower(): new['accent']}
+        def recolor(widget):
+            for field in ('background', 'foreground', 'activebackground', 'activeforeground', 'highlightbackground', 'highlightcolor', 'insertbackground'):
+                try:
+                    current = widget.cget(field)
+                    if isinstance(current, str) and current.lower() in replacements:
+                        widget.configure(**{field: replacements[current.lower()]})
+                except tk.TclError:
+                    pass
+            for child in widget.winfo_children():
+                if not isinstance(child, tk.Toplevel):
+                    recolor(child)
+        self.page_generation += 1
+        recolor(self)
+        global BG, SURFACE, TEXT, ACCENT
+        BG, SURFACE, TEXT, ACCENT = new['background'], new['surface'], new['text'], new['accent']
+        self.configure_styles()
+        self.theme_colors = new
+        self.twigs['theme'] = theme
+        self.twigs['colors'] = new
+        if persist:
+            self.persist_twigs()
+
+    def show_terms(self):
+        if self.twigs['terms_seen']:
+            return
+        window = tk.Toplevel(self)
+        window.title('Информация и правила Tw1gss')
+        window.geometry('640x480')
+        window.transient(self)
+        window.grab_set()
+        frame = ttk.Frame(window, padding=20)
+        frame.pack(fill='both', expand=True)
+        ttk.Label(frame, text='Добро пожаловать в Tw1gss', font=(FONT, 16, 'bold')).pack(anchor='w')
+        text = tk.Text(frame, wrap='word', height=14)
+        text.pack(fill='both', expand=True, pady=12)
+        def display(value):
+            text.config(state='normal')
+            text.delete('1.0', 'end')
+            text.insert('1.0', value)
+            text.config(state='disabled')
+        display(privacy_text.SUMMARY)
+        row = ttk.Frame(frame)
+        row.pack(fill='x')
+        ttk.Button(row, text='Полные правила', command=lambda: display(privacy_text.DETAILS)).pack(side='left')
+        def finish():
+            if self.twigs['observe']:
+                self.twigs['observe'] = False
+                self.observation_changed()
+            self.twigs['terms_seen'] = True
+            self.persist_twigs()
+            window.destroy()
+        ttk.Button(row, text='Продолжить без наблюдения', command=finish).pack(side='right')
+        window.protocol('WM_DELETE_WINDOW', finish)
+
+    def show_splash(self):
+        splash = tk.Toplevel(self)
+        splash.title('Tw1gss')
+        splash.configure(bg='#11181a')
+        splash.geometry('420x400')
+        splash.resizable(False, False)
+        splash.protocol('WM_DELETE_WINDOW', lambda: finish())
+        canvas = tk.Canvas(splash, width=400, height=300, bg='#11181a', highlightthickness=0)
+        canvas.pack(pady=(10, 0))
+        image = self.pet_image
+        canvas.create_image(200, 130, image=image)
+        cover = canvas.create_rectangle(136, 66, 264, 194, fill='#11181a', outline='')
+        title = canvas.create_text(200, 235, text='TW1GSS', fill='#eaf0eb', font=(FONT, 24, 'bold'))
+        canvas.create_text(200, 268, text='ТВИГС УЖЕ ЗДЕСЬ', fill='#b6d690', font=(FONT, 9, 'bold'))
+        self.play_sound('startup')
+        done = [False]
+        def finish():
+            if done[0]:
+                return
+            done[0] = True
+            splash.destroy()
+            self.deiconify()
+            self.after(250, self.show_terms)
+        ttk.Button(splash, text='Пропустить', command=finish).pack(pady=10)
+        def frame(n):
+            if done[0]:
+                return
+            if self.twigs['motion']:
+                reveal = min(128, int(n * 5.5))
+                canvas.coords(cover, 136 + reveal, 66, 264, 194)
+                canvas.itemconfigure(title, fill='#%02x%02x%02x' % (180 + n % 50, 210 + n % 35, 180 + n % 50))
+            if n >= 50:
+                finish()
+            else:
+                self.after(50, lambda: frame(n + 1))
+        if not self.twigs['motion']:
+            canvas.delete(cover)
+        frame(0)
+
     def close(self):
+        self.closing.set()
+        if self.pending_proxy:
+            self.pending_proxy.stop()
+            self.pending_proxy = None
+        self.persist_twigs()
         if self.proxy:
             self.proxy.stop()
         self.destroy()
