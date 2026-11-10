@@ -12,7 +12,7 @@ class MascotView(tk.Canvas):
         self.app = app
         self.personality = Personality()
         self.images = {}
-        for mood in ('neutral', 'happy', 'sleep', 'surprise', 'curious', 'shy'):
+        for mood in ('neutral', 'happy', 'sleep', 'surprise', 'curious', 'shy', 'thoughtful', 'excited', 'sad'):
             try:
                 self.images[mood] = tk.PhotoImage(file=str(app.asset_base / 'assets' / 'twigs_frames' / (mood + '.png'))).subsample(2, 2)
             except tk.TclError:

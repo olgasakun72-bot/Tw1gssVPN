@@ -51,6 +51,18 @@ class LocalAssistantNetworkTests(unittest.TestCase):
         self.assertFalse(self.server.received['stream'])
         self.assertNotIn('tools', self.server.received)
 
+    def test_personality_instructions_and_no_implicit_adult_mode(self):
+        local_assistant.chat('test:1', [('user', 'привет')])
+        system = self.server.received['messages'][0]['content']
+        self.assertIn('Без мата, оскорблений и взрослых тем', system)
+        config = {'adult': True, 'profanity': True, 'insults': False,
+                  'traits': {'warmth': 0, 'humor': 2, 'boldness': 2}}
+        local_assistant.chat('test:1', [('user', 'привет')], personality=config)
+        system = self.server.received['messages'][0]['content']
+        for expected in ('Мат допустим', 'Не оскорбляй', 'дерзко', 'игриво'):
+            self.assertIn(expected, system)
+        self.assertNotIn('tools', self.server.received)
+
     def test_remote_redirect_is_never_followed(self):
         self.server.redirect = True
         with self.assertRaises(HTTPError) as err:

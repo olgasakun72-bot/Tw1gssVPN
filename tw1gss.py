@@ -1,5 +1,6 @@
 """Tw1gss DPI: desktop interface for a local experimental SOCKS5 proxy."""
 import http.client
+import copy
 import math
 import time
 import queue
@@ -77,7 +78,12 @@ class App(tk.Tk):
         self.last_reaction_time = 0
         self.last_reaction_signature = None
         self.reaction_busy = False
+        self.personality_revision = 0
         self.pet_personality = Personality()
+        self.pet_ai_results = queue.Queue()
+        self.pet_ai_busy = False
+        self.pet_ai_generation = 0
+        self.last_pet_ai_time = 0
         self.pet_reaction = tk.StringVar(value='Твигс рядом.')
         self.animation_phase = 0
         self.page_generation = 0
@@ -552,6 +558,15 @@ class App(tk.Tk):
                     self.check_button.config(state='normal')
         except queue.Empty:
             pass
+        try:
+            while True:
+                token, config, model, text = self.pet_ai_results.get_nowait()
+                self.pet_ai_busy = False
+                if (token == self.pet_ai_generation and config == self.twigs['personality']
+                        and config['ai_phrases'] and model == self.twigs['model'] and text):
+                    self.pet_reaction.set(text[:240])
+        except queue.Empty:
+            pass
         self.after(200, self.poll)
 
     def check(self):
@@ -618,17 +633,39 @@ class App(tk.Tk):
             self.desktop_pet_window.view.react(action)
 
     def interact_pet(self, action):
+        self.pet_ai_generation += 1
         try:
             twigs_state.interact(self.twigs, action)
         except ValueError as exc:
             return str(exc)
-        result = self.pet_personality.phrase(action, sleeping=self.twigs['pet'].get('sleeping', False))
+        result = self.pet_personality.phrase(action, sleeping=self.twigs['pet'].get('sleeping', False), settings=self.twigs['personality'])
         self.pet_reaction.set(result)
         self.react_pet(action)
         self.persist_twigs()
         if self.twigs_window and self.twigs_window.winfo_exists():
             self.twigs_window.refresh_pet()
+        self.maybe_generate_pet_phrase(action)
         return result
+
+    def maybe_generate_pet_phrase(self, action):
+        config = copy.deepcopy(self.twigs['personality'])
+        model = self.twigs['model']
+        now = time.monotonic()
+        if not config['ai_phrases'] or not model or self.pet_ai_busy or now - self.last_pet_ai_time < 10:
+            return
+        self.last_pet_ai_time = now
+        self.pet_ai_busy = True
+        token = self.pet_ai_generation
+        names = {'pet': 'погладили', 'feed': 'покормили', 'treat': 'угостили', 'play': 'поиграли',
+                 'dance': 'предложили танцевать', 'sleep': 'уложили спать', 'wake': 'разбудили'}
+        event = names[action]
+        def work():
+            try:
+                text = local_assistant.chat(model, [('user', 'Тебя ' + event + '. Ответь одной короткой фразой без кавычек.')], personality=config)
+            except Exception:
+                text = ''  # The immediate offline phrase remains in place.
+            self.pet_ai_results.put((token, config, model, ' '.join(text.split())[:240]))
+        threading.Thread(target=work, daemon=True).start()
 
     def on_root_window_change(self, event):
         if event.widget is self and not self.closing.is_set():
@@ -708,7 +745,9 @@ class App(tk.Tk):
                 generation, data, error = self.observation_queue.get_nowait()
                 if isinstance(data, dict) and 'reaction' in data:
                     self.reaction_busy = False
-                    if generation == self.observation_generation and self.twigs['observe'] and not error:
+                    if (generation == self.observation_generation and self.twigs['observe'] and not error
+                            and data.get('personality') == self.twigs['personality']
+                            and data.get('revision') == self.personality_revision):
                         text = str(data['reaction'])[:1000]
                         self.pet_reaction.set('Твигс: ' + text)
                         self.react_pet('reply')
@@ -742,12 +781,14 @@ class App(tk.Tk):
                     self.last_reaction_time = time.monotonic()
                     self.reaction_busy = True
                     context, model, token = self.current_snapshot, self.twigs['model'], self.observation_generation
+                    personality = copy.deepcopy(self.twigs['personality'])
+                    revision = self.personality_revision
                     def react():
                         try:
-                            response = local_assistant.chat(model, [('user', 'Коротко и дружелюбно прокомментируй контекст. Не выдумывай детали.')], context)
-                            self.observation_queue.put((token, {'reaction': response}, None))
+                            response = local_assistant.chat(model, [('user', 'Коротко прокомментируй контекст. Не выдумывай детали.')], context, personality)
+                            self.observation_queue.put((token, {'reaction': response, 'personality': personality, 'revision': revision}, None))
                         except Exception as exc:
-                            self.observation_queue.put((token, {'reaction': ''}, str(exc)))
+                            self.observation_queue.put((token, {'reaction': '', 'personality': personality, 'revision': revision}, str(exc)))
                     threading.Thread(target=react, daemon=True).start()
                 if self.current_snapshot != self.last_snapshot:
                     if self.twigs['pet_enabled']:

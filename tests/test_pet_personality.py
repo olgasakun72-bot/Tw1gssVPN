@@ -18,7 +18,7 @@ class PersonalityTests(unittest.TestCase):
             self.personality.react('pet', index * 10)
             emotions.append(self.personality.frame(self.pet, True, index * 10)[0])
             phrases.append(self.personality.phrase('pet'))
-        self.assertEqual(set(emotions), {'shy', 'happy'})
+        self.assertEqual(set(emotions), {'shy', 'happy', 'excited'})
         self.assertGreater(len(set(phrases)), 2)
         for sequence in (emotions, phrases):
             self.assertTrue(all(a != b for a, b in zip(sequence, sequence[1:])))
@@ -41,7 +41,7 @@ class PersonalityTests(unittest.TestCase):
         idle = max(self.personality.next_idle, self.personality.blink_until)
         self.personality.next_blink = idle + 100
         mood, action = self.personality.frame(self.pet, True, idle)
-        self.assertIn(mood, ('curious', 'shy', 'happy', 'neutral'))
+        self.assertIn(mood, ('curious', 'shy', 'happy', 'neutral', 'thoughtful', 'excited'))
         self.assertIn(action, ('look', 'settle', 'sway'))
         self.assertEqual(before, self.pet)
         self.assertGreater(self.personality.next_idle, self.personality.until)
@@ -51,7 +51,7 @@ class PersonalityTests(unittest.TestCase):
         self.assertEqual(self.personality.frame(self.pet, False, 10), ('neutral', ''))
         self.assertEqual(self.personality.frame(self.pet, False, 1000), ('neutral', ''))
         self.personality.react('pet', 1001)
-        self.assertIn(self.personality.frame(self.pet, False, 1001)[0], ('shy', 'happy'))
+        self.assertIn(self.personality.frame(self.pet, False, 1001)[0], ('shy', 'happy', 'excited'))
         self.assertEqual(self.personality.frame(self.pet, False, 1010), ('neutral', ''))
         self.assertEqual(self.personality.frame(self.pet, True, 1010), ('neutral', ''))
         self.assertGreater(self.personality.next_idle, 1010)
@@ -65,7 +65,32 @@ class PersonalityTests(unittest.TestCase):
         self.assertEqual(self.personality.frame(self.pet, False, 3)[0], 'curious')
         self.pet['hunger'] = 90
         self.pet['mood'] = 10
-        self.assertEqual(self.personality.frame(self.pet, False, 4)[0], 'shy')
+        self.assertEqual(self.personality.frame(self.pet, False, 4)[0], 'sad')
+
+class PhraseAndPresetTests(unittest.TestCase):
+    def test_full_shuffle_bag_and_adult_permission(self):
+        from pet_personality import ADULT_ASIDES, INSULT_ASIDES
+        p = Personality(random.Random(8))
+        # Each action consumes the whole bank once before any base phrase repeats.
+        lines = [p.phrase('feed', settings={'traits': {'warmth': 0, 'humor': 0, 'boldness': 0}})
+                 for _ in PHRASES['feed']]
+        self.assertEqual(len(set(lines)), len(PHRASES['feed']))
+        safe = p.phrase('feed', settings={'adult': False, 'profanity': True, 'insults': True})
+        self.assertFalse(any(x in safe for x in ADULT_ASIDES + INSULT_ASIDES))
+        mature = p.phrase('feed', settings={'adult': True, 'profanity': True, 'insults': True})
+        self.assertTrue(any(x in mature for x in ADULT_ASIDES))
+        self.assertTrue(any(x in mature for x in INSULT_ASIDES))
+        mature_without = p.phrase('feed', settings={'adult': True, 'profanity': False, 'insults': False})
+        self.assertFalse(any(x in mature_without for x in ADULT_ASIDES + INSULT_ASIDES))
+
+    def test_traits_actually_change_offline_style(self):
+        from pet_personality import TONE
+        p = Personality(random.Random(4))
+        for traits, tone in [({'warmth': 2, 'humor': 0, 'boldness': 0}, 'warm'),
+                             ({'warmth': 0, 'humor': 2, 'boldness': 0}, 'playful'),
+                             ({'warmth': 0, 'humor': 0, 'boldness': 2}, 'bold')]:
+            phrase = p.phrase('play', settings={'traits': traits})
+            self.assertTrue(any(ending in phrase for ending in TONE[tone]))
 
 
 if __name__ == '__main__':

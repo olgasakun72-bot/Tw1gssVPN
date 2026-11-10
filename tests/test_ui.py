@@ -2,6 +2,7 @@
 import copy
 import os
 import socket
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -64,6 +65,63 @@ class WindowTests(unittest.TestCase):
                 app.twigs_window.close()
             finally:
                 app.close()
+    def test_personality_controls_and_stale_ai_replies(self):
+        with patch('tw1gss.load_settings', return_value={'port': '1080', 'preset': 'TCP: разделение', 'url': 'https://example.com/'}), \
+             patch('tw1gss.save_settings'), \
+             patch('twigs_state.load', return_value={**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}), \
+             patch('twigs_state.save'):
+            app = tw1gss.App()
+            release = threading.Event()
+            try:
+                app.open_twigs()
+                app.update()
+                panel = app.twigs_window
+                panel.personality_preset.set('Дерзкая')
+                panel.select_personality_preset()
+                self.assertEqual(app.twigs['personality']['traits']['boldness'], 2)
+                self.assertFalse(app.twigs['personality']['adult'])
+                panel.trait_vars['warmth'].set(2)
+                panel.change_traits()
+                self.assertEqual(app.twigs['personality']['preset'], 'Своя')
+                panel.adult_var.set(True)
+                with patch('twigs_panel.messagebox.askyesno', return_value=False):
+                    panel.toggle_adult()
+                self.assertFalse(app.twigs['personality']['adult'])
+                panel.adult_var.set(True)
+                with patch('twigs_panel.messagebox.askyesno', return_value=True):
+                    panel.toggle_adult()
+                panel.profanity_var.set(True)
+                panel.insults_var.set(True)
+                panel.save_personality()
+                self.assertTrue(app.twigs['personality']['profanity'])
+                panel.adult_var.set(False)
+                panel.toggle_adult()
+                self.assertFalse(app.twigs['personality']['profanity'])
+                self.assertFalse(app.twigs['personality']['insults'])
+                # A slow local model cannot overwrite a newer interaction.
+                panel.ai_phrases_var.set(True)
+                panel.save_personality()
+                app.twigs['model'] = 'local-test'
+                def answer(*args, **kwargs):
+                    release.wait(3)
+                    return 'Устаревшая реплика'
+                with patch('tw1gss.local_assistant.chat', side_effect=answer) as chat:
+                    app.interact_pet('feed')
+                    self.assertTrue(app.pet_ai_busy)
+                    newer = app.interact_pet('pet')
+                    release.set()
+                    deadline = time.monotonic() + 5
+                    while app.pet_ai_busy and time.monotonic() < deadline:
+                        app.update()
+                        time.sleep(.03)
+                    self.assertFalse(app.pet_ai_busy)
+                    self.assertEqual(app.pet_reaction.get(), newer)
+                    self.assertEqual(chat.call_count, 1)
+                    self.assertNotIn('context', chat.call_args.kwargs)
+            finally:
+                release.set()
+                app.close()
+
     def test_desktop_pet_minimize_restore_and_privacy(self):
         with patch('tw1gss.load_settings', return_value={'port': '1080', 'preset': 'TCP: разделение', 'url': 'https://example.com/'}), \
              patch('tw1gss.save_settings'), \
@@ -88,7 +146,7 @@ class WindowTests(unittest.TestCase):
                 self.assertFalse(app.twigs['observe'])
                 observe.assert_not_called()
                 desktop = app.desktop_pet_window
-                for name in ('neutral', 'happy', 'sleep', 'surprise', 'curious', 'shy'):
+                for name in ('neutral', 'happy', 'sleep', 'surprise', 'curious', 'shy', 'thoughtful', 'excited', 'sad'):
                     self.assertIsNot(desktop.view.images[name], app.pet_image)
                 desktop.perform('pet')
                 self.assertEqual(app.twigs['pet']['actions'], 1)
