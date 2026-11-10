@@ -73,6 +73,9 @@ class WindowTests(unittest.TestCase):
             try:
                 app.update()
                 # Test the real window manager minimize path, not just the state logic.
+                app.open_twigs()
+                app.update()
+                panel = app.twigs_window
                 app.iconify()
                 deadline = time.monotonic() + 5
                 while (not app.desktop_pet_window or not app.desktop_pet_window.winfo_ismapped()) and time.monotonic() < deadline:
@@ -81,6 +84,7 @@ class WindowTests(unittest.TestCase):
                 self.assertEqual(app.state(), 'iconic')
                 self.assertIsNotNone(app.desktop_pet_window)
                 self.assertTrue(app.desktop_pet_window.winfo_ismapped())
+                self.assertEqual(panel.state(), 'withdrawn')
                 self.assertFalse(app.twigs['observe'])
                 observe.assert_not_called()
                 desktop = app.desktop_pet_window
@@ -92,10 +96,23 @@ class WindowTests(unittest.TestCase):
                 self.assertEqual(desktop.view.itemcget(desktop.view.sprite, 'image'), str(desktop.view.images['sleep']))
                 desktop.perform('wake')
                 self.assertFalse(app.twigs['pet']['sleeping'])
+                app.twigs['observe'] = True
+                desktop.refresh()
+                self.assertIn('НАБЛЮДЕНИЕ', desktop.status.get())
+                with patch('desktop_pet.messagebox.askyesno', return_value=False):
+                    desktop.hide_for_now()
+                self.assertIs(app.desktop_pet_window, desktop)
+                self.assertTrue(app.twigs['observe'])
+                with patch('desktop_pet.messagebox.askyesno', return_value=True):
+                    desktop.hide_for_now()
+                self.assertFalse(app.twigs['observe'])
+                self.assertIsNone(app.desktop_pet_window)
                 app.restore_from_desktop()
                 app.update()
                 self.assertIsNone(app.desktop_pet_window)
                 self.assertEqual(app.state(), 'normal')
+                self.assertEqual(panel.state(), 'normal')
+                panel.close()
                 app.twigs['desktop_pet'] = False
                 app.twigs['observe'] = True
                 with patch.object(app, 'state', return_value='iconic'):
