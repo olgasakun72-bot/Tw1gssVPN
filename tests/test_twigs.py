@@ -77,6 +77,34 @@ class TwigsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             twigs_state.import_data({'format': 'other'}, fresh)
 
+    def test_personality_defaults_validation_backup_and_no_permission_import(self):
+        fresh = copy.deepcopy(twigs_state.DEFAULT)
+        self.assertFalse(fresh['personality']['adult'])
+        self.assertFalse(fresh['personality']['ai_phrases'])
+        data = twigs_state.validated({'personality': {'preset': 'Неизвестный',
+            'traits': {'warmth': 99, 'humor': True, 'boldness': -10},
+            'adult': False, 'profanity': True, 'insults': True}})
+        self.assertEqual(data['personality']['preset'], 'Нежная')
+        self.assertEqual(data['personality']['traits'], {'warmth': 2, 'humor': 0, 'boldness': 0})
+        self.assertFalse(data['personality']['profanity'])
+        self.assertFalse(data['personality']['insults'])
+        source = copy.deepcopy(fresh)
+        source['personality'].update({'adult': True, 'profanity': True, 'insults': True, 'ai_phrases': True,
+                                      'preset': 'Дерзкая', 'traits': {'warmth': 0, 'humor': 1, 'boldness': 2}})
+        exported = twigs_state.export_data(source)
+        prefs = exported['preferences']['personality']
+        self.assertNotIn('adult', prefs)
+        self.assertNotIn('ai_phrases', prefs)
+        prefs.update({'adult': True, 'profanity': True, 'insults': True, 'ai_phrases': True})
+        imported = twigs_state.import_data(exported, fresh)
+        self.assertEqual(imported['personality']['preset'], 'Дерзкая')
+        for key in ('adult', 'profanity', 'insults', 'ai_phrases'):
+            self.assertFalse(imported['personality'][key])
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / 'twigs.json'
+            twigs_state.save(source, file)
+            self.assertEqual(twigs_state.load(file)['personality'], source['personality'])
+
     def test_corrupt_files_and_invalid_values(self):
         data = twigs_state.validated({'observe': 'yes', 'pet': {'hunger': -20}, 'colors': {'text': '#xxx123'}})
         self.assertFalse(data['observe'])

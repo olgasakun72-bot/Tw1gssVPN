@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from settings import settings_path
+from pet_personality import PRESETS
 
 DEFAULT = {
     'terms_seen': False,
@@ -21,6 +22,8 @@ DEFAULT = {
     'theme': 'Зелёная',
     'colors': {'background': '#11181a', 'surface': '#1b2729', 'text': '#eaf0eb', 'accent': '#b6d690'},
     'model': '',
+    'personality': {'preset': 'Нежная', 'traits': dict(PRESETS['Нежная']),
+                    'adult': False, 'profanity': False, 'insults': False, 'ai_phrases': False},
     'pet': {'hunger': 75, 'mood': 75, 'energy': 75, 'actions': 0, 'sleeping': False},
     'chat': [],
     'observations': [],
@@ -53,6 +56,22 @@ def validated(data):
                     result['colors'][name] = v.lower()
                 except ValueError:
                     pass
+    personality = data.get('personality', {})
+    if isinstance(personality, dict):
+        target = result['personality']
+        if personality.get('preset') in (*PRESETS, 'Своя'):
+            target['preset'] = personality['preset']
+        traits = personality.get('traits', {})
+        if isinstance(traits, dict):
+            for name in target['traits']:
+                value = traits.get(name)
+                if isinstance(value, int) and not isinstance(value, bool):
+                    target['traits'][name] = max(0, min(value, 2))
+        for name in ('adult', 'profanity', 'insults', 'ai_phrases'):
+            if isinstance(personality.get(name), bool):
+                target[name] = personality[name]
+        if not target['adult']:
+            target['profanity'] = target['insults'] = False
     pet = data.get('pet', {})
     if isinstance(pet, dict):
         for key in ('hunger', 'mood', 'energy', 'actions'):
@@ -121,6 +140,7 @@ def export_data(data, include_settings=True, include_chat=False):
     result = {'format': 'tw1gss-pet-v1', 'pet': data['pet']}
     if include_settings:
         result['preferences'] = {key: data[key] for key in ('splash', 'motion', 'sound', 'pet_enabled', 'desktop_pet', 'desktop_reactions', 'theme', 'colors', 'model')}
+        result['preferences']['personality'] = {key: data['personality'][key] for key in ('preset', 'traits')}
     if include_chat:
         result['chat'] = data['chat']
         result['observations'] = data['observations']
@@ -137,6 +157,11 @@ def import_data(data, current):
         for key in ('splash', 'motion', 'sound', 'pet_enabled', 'desktop_pet', 'desktop_reactions', 'theme', 'colors', 'model'):
             if key in prefs:
                 updated[key] = prefs[key]
+        # A backup may carry style, but cannot enable adult language or AI calls.
+        if isinstance(prefs.get('personality'), dict):
+            for key in ('preset', 'traits'):
+                if key in prefs['personality']:
+                    updated['personality'][key] = prefs['personality'][key]
     for key in ('chat', 'observations'):
         if key in data:
             updated[key] = data[key]

@@ -11,6 +11,7 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 import local_assistant
 import observer
 import twigs_state
+from pet_personality import PRESETS
 from mascot import MascotView
 
 
@@ -35,11 +36,13 @@ class TwigsPanel(tk.Toplevel):
         self.pet_tab = ttk.Frame(tabs, padding=15)
         self.chat_tab = ttk.Frame(tabs, padding=15)
         self.prefs_tab = ttk.Frame(tabs, padding=15)
+        self.personality_tab = ttk.Frame(tabs, padding=15)
         self.privacy_tab = ttk.Frame(tabs, padding=15)
-        for tab, label in ((self.pet_tab, 'Твигс'), (self.chat_tab, 'Общение'), (self.prefs_tab, 'Внешний вид'), (self.privacy_tab, 'Данные')):
+        for tab, label in ((self.pet_tab, 'Твигс'), (self.chat_tab, 'Общение'), (self.personality_tab, 'Характер'), (self.prefs_tab, 'Внешний вид'), (self.privacy_tab, 'Данные')):
             tabs.add(tab, text=label)
         self.make_pet()
         self.make_chat()
+        self.make_personality()
         self.make_prefs()
         self.make_privacy()
         self.refresh_pet()
@@ -184,15 +187,99 @@ class TwigsPanel(tk.Toplevel):
             elif line.startswith('Твигс: '):
                 history.append(('assistant', line[7:]))
         context = self.app.current_snapshot if self.app.twigs['observe'] else ''
+        personality = copy.deepcopy(self.app.twigs['personality'])
+        revision = self.app.personality_revision
         self.chat_busy = True
         self.send_button.config(state='disabled')
         self.chat_status.set('Твигс думает…')
         def work():
             try:
-                self.messages.put(('reply', local_assistant.chat(model, history, context)))
+                self.messages.put(('reply', (revision, personality, local_assistant.chat(model, history, context, personality))))
             except Exception as exc:
                 self.messages.put(('error', f'Не удалось получить ответ: {exc}'))
         threading.Thread(target=work, daemon=True).start()
+
+    def make_personality(self):
+        self.header(self.personality_tab, 'Характер Твигс', 'Выберите основу и настройте характер. Настройки стиля для Ollama — просьба к модели, а не гарантированный фильтр.')
+        settings = self.app.twigs['personality']
+        row = ttk.Frame(self.personality_tab)
+        row.pack(fill='x', pady=(0, 8))
+        ttk.Label(row, text='Характер:').pack(side='left')
+        self.personality_preset = tk.StringVar(value=settings['preset'])
+        box = ttk.Combobox(row, textvariable=self.personality_preset,
+                           values=(*PRESETS, 'Своя'), state='readonly', width=19)
+        box.pack(side='left', padx=8)
+        box.bind('<<ComboboxSelected>>', self.select_personality_preset)
+        self.trait_vars = {}
+        for key, label in [('warmth', 'Теплота'), ('humor', 'Юмор'), ('boldness', 'Дерзость')]:
+            row = ttk.Frame(self.personality_tab)
+            row.pack(fill='x', pady=3)
+            ttk.Label(row, text=label, width=14).pack(side='left')
+            var = tk.IntVar(value=settings['traits'][key])
+            self.trait_vars[key] = var
+            for n, text in enumerate(('Мало', 'Средне', 'Много')):
+                ttk.Radiobutton(row, text=text, value=n, variable=var,
+                                command=self.change_traits).pack(side='left', padx=(0, 12))
+        ttk.Separator(self.personality_tab).pack(fill='x', pady=10)
+        self.adult_var = tk.BooleanVar(value=settings['adult'])
+        self.profanity_var = tk.BooleanVar(value=settings['profanity'])
+        self.insults_var = tk.BooleanVar(value=settings['insults'])
+        self.ai_phrases_var = tk.BooleanVar(value=settings['ai_phrases'])
+        ttk.Checkbutton(self.personality_tab, text='Режим 18+ (взрослые темы и чёрный юмор)',
+                        variable=self.adult_var, command=self.toggle_adult).pack(anchor='w', pady=3)
+        self.profanity_box = ttk.Checkbutton(self.personality_tab, text='Разрешить мат',
+                        variable=self.profanity_var, command=self.save_personality)
+        self.profanity_box.pack(anchor='w', padx=20, pady=3)
+        self.insults_box = ttk.Checkbutton(self.personality_tab, text='Разрешить дружеские подколы в адрес пользователя',
+                        variable=self.insults_var, command=self.save_personality)
+        self.insults_box.pack(anchor='w', padx=20, pady=3)
+        ttk.Checkbutton(self.personality_tab, text='Дополнительные фразы на действия через локальный Ollama',
+                        variable=self.ai_phrases_var, command=self.save_personality).pack(anchor='w', pady=(8, 3))
+        ttk.Label(self.personality_tab, text='ИИ-фразы необязательны: нужна выбранная модель; сначала показывается встроенная фраза. '
+                  'Модель может игнорировать стиль и выдавать нежелательный текст. Пресеты сами не включают 18+ или мат.',
+                  wraplength=635, justify='left').pack(anchor='w', pady=8)
+        self.update_adult_controls()
+
+    def select_personality_preset(self, event=None):
+        preset = self.personality_preset.get()
+        if preset in PRESETS:
+            for key, value in PRESETS[preset].items():
+                self.trait_vars[key].set(value)
+        self.save_personality()
+
+    def change_traits(self):
+        self.personality_preset.set('Своя')
+        self.save_personality()
+
+    def update_adult_controls(self):
+        state = 'normal' if self.adult_var.get() else 'disabled'
+        self.profanity_box.config(state=state)
+        self.insults_box.config(state=state)
+
+    def toggle_adult(self):
+        if self.adult_var.get():
+            if not messagebox.askyesno('Режим 18+', 'Включить взрослые темы и чёрный юмор? Мат и подколы включаются отдельно. Локальная модель может не соблюдать выбранный стиль.', parent=self):
+                self.adult_var.set(False)
+        if not self.adult_var.get():
+            self.profanity_var.set(False)
+            self.insults_var.set(False)
+        self.update_adult_controls()
+        self.save_personality()
+
+    def save_personality(self):
+        old = self.app.twigs['personality']
+        self.app.twigs['personality'] = {
+            'preset': self.personality_preset.get(),
+            'traits': {key: int(var.get()) for key, var in self.trait_vars.items()},
+            'adult': bool(self.adult_var.get()),
+            'profanity': bool(self.adult_var.get() and self.profanity_var.get()),
+            'insults': bool(self.adult_var.get() and self.insults_var.get()),
+            'ai_phrases': bool(self.ai_phrases_var.get()),
+        }
+        if old != self.app.twigs['personality']:
+            self.app.personality_revision += 1
+            self.app.pet_ai_generation += 1
+        self.app.persist_twigs()
 
     def make_prefs(self):
         self.header(self.prefs_tab, 'Внешний вид и звук', 'Настройки действуют на этом устройстве. Отключение эффектов не отключает прокси.')
@@ -316,6 +403,9 @@ class TwigsPanel(tk.Toplevel):
             updated = twigs_state.import_data(data, self.app.twigs)
             if not messagebox.askyesno('Импорт', 'Заменить текущие данные питомца данными из файла?', parent=self):
                 return
+            if self.app.twigs['personality'] != updated['personality']:
+                self.app.personality_revision += 1
+                self.app.pet_ai_generation += 1
             self.app.twigs = updated
             self.app.persist_twigs()
             self.app.set_theme(updated['theme'])
@@ -338,8 +428,13 @@ class TwigsPanel(tk.Toplevel):
                 elif kind == 'reply':
                     self.chat_busy = False
                     self.send_button.config(state='normal')
-                    self.append_chat('Твигс: ' + value)
-                    self.chat_status.set('Ответ от локальной модели. Твигс может ошибаться.')
+                    revision, settings, text = value
+                    if revision != self.app.personality_revision or settings != self.app.twigs['personality']:
+                        self.chat_status.set('Настройки изменились во время ответа; отправьте сообщение ещё раз.')
+                    else:
+                        self.append_chat('Твигс: ' + text)
+                        self.app.react_pet('reply')
+                        self.chat_status.set('Ответ от локальной модели. Твигс может ошибаться.')
                 elif kind == 'error':
                     self.chat_busy = False
                     self.send_button.config(state='normal')
