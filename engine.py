@@ -1,0 +1,292 @@
+"""Local SOCKS5 CONNECT proxy and experimental first-flight shaping.
+
+The proxy listens only on loopback and intentionally does not implement UDP.
+"""
+import asyncio
+import errno
+import socket
+import threading
+
+HOST = '127.0.0.1'
+PROFILES = {
+    'Без обхода': (False, False),
+    'TCP: разделение': (True, False),
+    'TLS: разделение записи': (False, True),
+    'TCP + TLS': (True, True),
+}
+HANDSHAKE_TIMEOUT = 10
+CONNECT_TIMEOUT = 15
+TLS_BUFFER_TIMEOUT = 2
+MAX_TLS_RECORD = 18432
+MAX_CLIENTS = 128
+
+
+def split_tls_record(data):
+    """Split an initial TLS handshake record after its first payload byte.
+
+    Only a complete, plausible ClientHello record is rewritten. The handshake
+    bytes themselves remain untouched; any bytes after the record are preserved.
+    """
+    if len(data) < 7 or data[0] != 22 or data[1] != 3 or data[5] != 1:
+        return None
+    size = int.from_bytes(data[3:5], 'big')
+    if size < 2 or size > MAX_TLS_RECORD or len(data) < 5 + size:
+        return None
+    prefix = data[:3]
+    return (prefix + b'\x00\x01' + data[5:6],
+            prefix + (size - 1).to_bytes(2, 'big') + data[6:5 + size] + data[5 + size:])
+
+
+async def initial_data(reader, tls_split):
+    """Buffer at most one TLS record; forward incomplete input on timeout."""
+    data = await reader.read(65536)
+    if not tls_split or not data or data[0] != 22:
+        return data
+    try:
+        while len(data) < 5:
+            more = await asyncio.wait_for(reader.read(5 - len(data)), TLS_BUFFER_TIMEOUT)
+            if not more:
+                return data
+            data += more
+        size = int.from_bytes(data[3:5], 'big')
+        if data[1] != 3 or size < 2 or size > MAX_TLS_RECORD:
+            return data
+        target = 5 + size
+        while len(data) < target:
+            more = await asyncio.wait_for(reader.read(target - len(data)), TLS_BUFFER_TIMEOUT)
+            if not more:
+                break
+            data += more
+    except asyncio.TimeoutError:
+        pass
+    return data
+
+
+async def write_first(writer, data, tcp_split, tls_split):
+    fragments = split_tls_record(data) if tls_split else None
+    if fragments is None:
+        fragments = (data,)
+    if tcp_split and len(fragments[0]) > 1:
+        fragments = (fragments[0][:1], fragments[0][1:]) + fragments[1:]
+    for i, fragment in enumerate(fragments):
+        if fragment:
+            writer.write(fragment)
+            await writer.drain()
+        if i < len(fragments) - 1:
+            # A short pause and TCP_NODELAY encourage separate segments, but the
+            # operating system and network are free to merge/resegment them.
+            await asyncio.sleep(0.01)
+
+
+async def relay(reader, writer, profile=None):
+    first = True
+    try:
+        while True:
+            if first and profile:
+                data = await initial_data(reader, profile[1])
+            else:
+                data = await reader.read(65536)
+            if not data:
+                if writer.can_write_eof():
+                    writer.write_eof()
+                    await writer.drain()
+                return
+            if first and profile:
+                await write_first(writer, data, *profile)
+            else:
+                writer.write(data)
+                await writer.drain()
+            first = False
+    except (ConnectionError, OSError):
+        writer.close()
+
+
+async def read_address(reader, atyp):
+    if atyp == 1:
+        return socket.inet_ntop(socket.AF_INET, await reader.readexactly(4))
+    if atyp == 4:
+        return socket.inet_ntop(socket.AF_INET6, await reader.readexactly(16))
+    if atyp == 3:
+        length = (await reader.readexactly(1))[0]
+        if not length:
+            raise ValueError('Empty domain')
+        name = await reader.readexactly(length)
+        # SOCKS domains are DNS names encoded as ASCII/IDNA.
+        host = name.decode('ascii')
+        if any(c.isspace() or ord(c) < 33 or ord(c) == 127 for c in host):
+            raise ValueError('Invalid domain')
+        return host
+    raise ValueError('Unsupported address type')
+
+
+def reply(code):
+    return b'\x05' + bytes([code]) + b'\x00\x01\x00\x00\x00\x00\x00\x00'
+
+
+def error_code(exc):
+    code = getattr(exc, 'errno', None)
+    if code in (errno.ECONNREFUSED, 10061):
+        return 5
+    if code in (errno.ENETUNREACH, 10051):
+        return 3
+    if code in (errno.EHOSTUNREACH, 10065) or isinstance(exc, socket.gaierror):
+        return 4
+    return 1
+
+
+class ProxyServer:
+    """Runs an asyncio proxy in a background thread; safe to stop repeatedly."""
+    def __init__(self, port, profile='TCP: разделение'):
+        if profile not in PROFILES:
+            raise ValueError('Неизвестная стратегия')
+        if not isinstance(port, int) or not 0 <= port <= 65535:
+            raise ValueError('Некорректный порт')
+        self.port = port
+        self.profile = PROFILES[profile]
+        self.thread = None
+        self.loop = None
+        self.stop_event = None
+        self.started = threading.Event()
+        self.stop_requested = threading.Event()
+        self.error = None
+        self.tasks = set()
+
+    def start(self):
+        if self.thread is not None:
+            raise RuntimeError('Прокси уже запускался')
+        self.thread = threading.Thread(target=self._run, name='tw1gss-proxy', daemon=True)
+        self.thread.start()
+        if not self.started.wait(5):
+            self.stop()
+            raise TimeoutError('Не удалось запустить прокси вовремя')
+        if self.error is not None:
+            self.thread.join(timeout=2)
+            raise self.error
+        return self.port
+
+    def _run(self):
+        try:
+            asyncio.run(self._serve())
+        except Exception as exc:
+            self.error = exc
+        finally:
+            self.started.set()
+
+    async def _serve(self):
+        self.loop = asyncio.get_running_loop()
+        self.stop_event = asyncio.Event()
+        # Bind once, without a separate port probe. On Windows exclusive use
+        # prevents another process from binding to the same local endpoint.
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((HOST, self.port))
+            listener.listen(socket.SOMAXCONN)
+            listener.setblocking(False)
+            server = await asyncio.start_server(self._client, sock=listener)
+        except BaseException:
+            listener.close()
+            raise
+        self.port = server.sockets[0].getsockname()[1]
+        self.started.set()
+        if self.stop_requested.is_set():
+            self.stop_event.set()
+        try:
+            await self.stop_event.wait()
+        finally:
+            server.close()
+            await server.wait_closed()
+            tasks = list(self.tasks)
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+    def stop(self):
+        self.stop_requested.set()
+        if self.loop and self.stop_event and not self.loop.is_closed():
+            try:
+                self.loop.call_soon_threadsafe(self.stop_event.set)
+            except RuntimeError:
+                pass
+        if self.thread and self.thread is not threading.current_thread():
+            self.thread.join(timeout=3)
+
+    def is_alive(self):
+        return bool(self.thread and self.thread.is_alive())
+
+    async def _client(self, client_reader, client_writer):
+        task = asyncio.current_task()
+        self.tasks.add(task)
+        remote_writer = None
+        try:
+            if len(self.tasks) > MAX_CLIENTS:
+                return
+            remote_reader, remote_writer = await asyncio.wait_for(
+                self._handshake(client_reader, client_writer), HANDSHAKE_TIMEOUT + CONNECT_TIMEOUT)
+            if remote_writer is None:
+                return
+            sock = remote_writer.get_extra_info('socket')
+            if sock:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            await asyncio.gather(relay(client_reader, remote_writer, self.profile),
+                                 relay(remote_reader, client_writer))
+        except (OSError, ValueError, UnicodeError, asyncio.IncompleteReadError, asyncio.TimeoutError):
+            pass
+        finally:
+            if remote_writer:
+                remote_writer.close()
+            client_writer.close()
+            for writer in (remote_writer, client_writer):
+                if writer:
+                    try:
+                        await writer.wait_closed()
+                    except (OSError, ConnectionError):
+                        pass
+            self.tasks.discard(task)
+
+    async def _handshake(self, reader, writer):
+        greeting = await asyncio.wait_for(reader.readexactly(2), HANDSHAKE_TIMEOUT)
+        if greeting[0] != 5 or not greeting[1]:
+            return None, None
+        methods = await asyncio.wait_for(reader.readexactly(greeting[1]), HANDSHAKE_TIMEOUT)
+        if 0 not in methods:
+            writer.write(b'\x05\xff')
+            await writer.drain()
+            return None, None
+        writer.write(b'\x05\x00')
+        await writer.drain()
+        head = await asyncio.wait_for(reader.readexactly(4), HANDSHAKE_TIMEOUT)
+        if head[0] != 5 or head[2] != 0:
+            writer.write(reply(1))
+            await writer.drain()
+            return None, None
+        if head[1] != 1:
+            writer.write(reply(7))  # CONNECT only, no UDP ASSOCIATE/BIND
+            await writer.drain()
+            return None, None
+        try:
+            host = await asyncio.wait_for(read_address(reader, head[3]), HANDSHAKE_TIMEOUT)
+            port = int.from_bytes(await asyncio.wait_for(reader.readexactly(2), HANDSHAKE_TIMEOUT), 'big')
+            if not port:
+                raise ValueError('Invalid port')
+        except ValueError:
+            writer.write(reply(8))
+            await writer.drain()
+            return None, None
+        try:
+            remote_reader, remote_writer = await asyncio.wait_for(asyncio.open_connection(host, port), CONNECT_TIMEOUT)
+        except (OSError, asyncio.TimeoutError) as exc:
+            writer.write(reply(error_code(exc)))
+            await writer.drain()
+            return None, None
+        try:
+            writer.write(reply(0))
+            await writer.drain()
+        except BaseException:
+            remote_writer.close()
+            raise
+        return remote_reader, remote_writer
