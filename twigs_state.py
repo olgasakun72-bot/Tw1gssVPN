@@ -1,0 +1,121 @@
+"""Local, bounded storage for Twig's settings, pet and conversation.
+
+No data leaves this module. Import never changes consent or observation settings.
+"""
+import copy
+import json
+from pathlib import Path
+
+from settings import settings_path
+
+DEFAULT = {
+    'terms_seen': False,
+    'splash': True,
+    'motion': True,
+    'sound': False,
+    'pet_enabled': True,
+    'observe': False,
+    'auto_react': True,
+    'theme': 'Зелёная',
+    'colors': {'background': '#11181a', 'surface': '#1b2729', 'text': '#eaf0eb', 'accent': '#b6d690'},
+    'model': '',
+    'pet': {'hunger': 75, 'mood': 75, 'energy': 75, 'actions': 0},
+    'chat': [],
+    'observations': [],
+}
+MAX_FILE = 1_000_000
+
+
+def path():
+    return settings_path().with_name('twigs.json')
+
+
+def validated(data):
+    result = copy.deepcopy(DEFAULT)
+    if not isinstance(data, dict):
+        return result
+    for key in ('terms_seen', 'splash', 'motion', 'sound', 'pet_enabled', 'observe', 'auto_react'):
+        if isinstance(data.get(key), bool):
+            result[key] = data[key]
+    if data.get('theme') in ('Зелёная', 'Синяя', 'Красная', 'Монохромная', 'Своя'):
+        result['theme'] = data['theme']
+    if isinstance(data.get('model'), str):
+        result['model'] = data['model'][:200]
+    colors = data.get('colors', {})
+    if isinstance(colors, dict):
+        for name in result['colors']:
+            v = colors.get(name)
+            if isinstance(v, str) and len(v) == 7 and v[0] == '#':
+                try:
+                    int(v[1:], 16)
+                    result['colors'][name] = v.lower()
+                except ValueError:
+                    pass
+    pet = data.get('pet', {})
+    if isinstance(pet, dict):
+        for key in ('hunger', 'mood', 'energy', 'actions'):
+            value = pet.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                result['pet'][key] = max(0, min(value, 1_000_000 if key == 'actions' else 100))
+    for key in ('chat', 'observations'):
+        if isinstance(data.get(key), list):
+            result[key] = [str(item)[:2000] for item in data[key][-100:] if isinstance(item, str)]
+    return result
+
+
+def load(file=None):
+    file = Path(file) if file else path()
+    try:
+        if file.stat().st_size > MAX_FILE:
+            raise ValueError('Слишком большой файл')
+        return validated(json.loads(file.read_text(encoding='utf-8')))
+    except (OSError, UnicodeError, ValueError):
+        return copy.deepcopy(DEFAULT)
+
+
+def save(data, file=None):
+    file = Path(file) if file else path()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = file.with_name(file.name + '.tmp')
+    try:
+        tmp.write_text(json.dumps(validated(data), ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        tmp.replace(file)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def interact(data, action):
+    effects = {'feed': (18, 3, 0), 'pet': (0, 12, 0), 'play': (-4, 15, -8)}
+    if action not in effects:
+        raise ValueError('Неизвестное действие')
+    pet = data['pet']
+    for key, delta in zip(('hunger', 'mood', 'energy'), effects[action]):
+        pet[key] = max(0, min(100, pet[key] + delta))
+    pet['actions'] += 1
+
+
+def export_data(data, include_settings=True, include_chat=False):
+    data = validated(data)
+    result = {'format': 'tw1gss-pet-v1', 'pet': data['pet']}
+    if include_settings:
+        result['preferences'] = {key: data[key] for key in ('splash', 'motion', 'sound', 'pet_enabled', 'theme', 'colors', 'model')}
+    if include_chat:
+        result['chat'] = data['chat']
+        result['observations'] = data['observations']
+    return result
+
+
+def import_data(data, current):
+    if not isinstance(data, dict) or data.get('format') != 'tw1gss-pet-v1' or not isinstance(data.get('pet'), dict):
+        raise ValueError('Неверный формат сохранения Tw1gss')
+    updated = copy.deepcopy(current)
+    updated['pet'] = data['pet']
+    prefs = data.get('preferences')
+    if isinstance(prefs, dict):
+        for key in ('splash', 'motion', 'sound', 'pet_enabled', 'theme', 'colors', 'model'):
+            if key in prefs:
+                updated[key] = prefs[key]
+    for key in ('chat', 'observations'):
+        if key in data:
+            updated[key] = data[key]
+    return validated(updated)
