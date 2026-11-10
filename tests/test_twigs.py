@@ -33,6 +33,33 @@ class TwigsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             twigs_state.interact(data, 'unknown')
 
+    def test_sleep_and_wake_actions_and_tick(self):
+        data = copy.deepcopy(twigs_state.DEFAULT)
+        twigs_state.interact(data, 'sleep')
+        self.assertTrue(data['pet']['sleeping'])
+        with self.assertRaisesRegex(ValueError, 'спит'):
+            twigs_state.interact(data, 'play')
+        twigs_state.tick(data)
+        self.assertEqual(data['pet']['energy'], 79)
+        self.assertEqual(data['pet']['hunger'], 74)
+        twigs_state.interact(data, 'wake')
+        twigs_state.interact(data, 'dance')
+        self.assertFalse(data['pet']['sleeping'])
+        self.assertEqual(data['pet']['energy'], 74)
+        twigs_state.tick(data)
+        self.assertEqual(data['pet']['energy'], 73)
+
+    def test_desktop_defaults_and_legacy_state(self):
+        state = twigs_state.validated({'pet': {'hunger': 44}, 'observe': True})
+        self.assertTrue(state['desktop_pet'])
+        self.assertFalse(state['desktop_reactions'])
+        self.assertFalse(state['pet']['sleeping'])
+        self.assertTrue(state['observe'])
+        state['desktop_pet'] = False
+        exported = twigs_state.export_data(state, include_settings=True)
+        self.assertFalse(exported['preferences']['desktop_pet'])
+        self.assertNotIn('observe', exported['preferences'])
+
     def test_export_selective_and_import_never_grants_observation(self):
         data = copy.deepcopy(twigs_state.DEFAULT)
         data['observe'] = True

@@ -15,6 +15,7 @@ import privacy_text
 import local_assistant
 import json
 from twigs_panel import TwigsPanel
+from desktop_pet import DesktopPet
 
 from engine import HOST, PROFILES, ProxyServer
 from proxy_check import check_https
@@ -62,6 +63,9 @@ class App(tk.Tk):
         self.generation = 0
         self.twigs = twigs_state.load()
         self.twigs_window = None
+        self.desktop_pet_window = None
+        self.desktop_suppressed = False
+        self.panel_hidden_by_minimize = False
         self.theme_colors = dict(twigs_state.DEFAULT['colors'])
         self.observation_queue = queue.Queue()
         self.observation_generation = 0
@@ -103,6 +107,8 @@ class App(tk.Tk):
         self.preset.trace_add('write', self.settings_changed)
         self.show_page('overview')
         self.protocol('WM_DELETE_WINDOW', self.close)
+        self.bind('<Unmap>', self.on_root_window_change, add='+')
+        self.bind('<Map>', self.on_root_window_change, add='+')
         self.after(200, self.poll)
         self.after(60000, self.pet_tick)
         self.after(2000, self.poll_observation)
@@ -460,6 +466,7 @@ class App(tk.Tk):
             self.primary_button.config(text='Запустить прокси')
             self.draw_indicator(False)
             self.play_sound('error')
+            self.react_pet('proxy_error')
             messagebox.showerror('Не удалось запустить прокси', start_error_message(error, port), parent=self)
             return
         self.proxy = proxy
@@ -479,6 +486,7 @@ class App(tk.Tk):
         self.status_hint.set('Подключите браузер к активному адресу ниже.')
         self.status_label.config(fg=ACCENT)
         self.play_sound('on')
+        self.react_pet('proxy_on')
         self.draw_indicator(True)
         self.result.set('Введите HTTPS-адрес и нажмите «Проверить».')
         self.result_label.config(fg=MUTED)
@@ -492,6 +500,7 @@ class App(tk.Tk):
         if proxy:
             proxy.stop()
             self.play_sound('off')
+            self.react_pet('proxy_off')
         self.primary_button.config(text='Запустить прокси')
         for button in (self.copy_address_button, self.copy_help_button, self.brave_button, self.check_button):
             button.config(state='disabled')
@@ -534,6 +543,7 @@ class App(tk.Tk):
                 if generation == self.generation:
                     self.result.set(result)
                     self.result_label.config(fg=ACCENT if success else AMBER)
+                    self.react_pet('reply' if success else 'proxy_error')
                     if not success:
                         self.play_sound('error')
                 if self.ready:
@@ -593,6 +603,74 @@ class App(tk.Tk):
             self.pet_footer.pack(anchor='w', pady=(10, 0))
         else:
             self.pet_footer.pack_forget()
+        if self.desktop_pet_window:
+            if not self.twigs['pet_enabled'] or not self.twigs['desktop_pet']:
+                self.hide_desktop_pet()
+            else:
+                self.desktop_pet_window.refresh()
+
+    def react_pet(self, action):
+        if self.twigs_window and self.twigs_window.winfo_exists():
+            self.twigs_window.pet_view.react(action)
+        if self.desktop_pet_window and self.desktop_pet_window.winfo_exists():
+            self.desktop_pet_window.view.react(action)
+
+    def interact_pet(self, action):
+        try:
+            twigs_state.interact(self.twigs, action)
+        except ValueError as exc:
+            return str(exc)
+        messages = {'feed': 'Мур! Спасибо за еду!', 'pet': 'Мррр… Как приятно!',
+                    'treat': 'Вкусняшка! Спасибо!', 'play': 'Ура, поиграем!',
+                    'dance': 'Танцую для тебя!', 'sleep': 'Спокойной ночи…',
+                    'wake': 'Доброе утро!'}
+        result = messages[action]
+        self.pet_reaction.set(result)
+        self.react_pet(action)
+        self.persist_twigs()
+        if self.twigs_window and self.twigs_window.winfo_exists():
+            self.twigs_window.refresh_pet()
+        return result
+
+    def on_root_window_change(self, event):
+        if event.widget is self and not self.closing.is_set():
+            self.after(150, self.sync_desktop_pet)
+
+    def sync_desktop_pet(self):
+        if self.closing.is_set():
+            return
+        state = self.state()
+        if state == 'iconic':
+            # Never leave observation running with every indication hidden.
+            if self.twigs['observe'] and (not self.twigs['pet_enabled'] or not self.twigs['desktop_pet']):
+                self.twigs['observe'] = False
+                if self.twigs_window and self.twigs_window.winfo_exists():
+                    self.twigs_window.observe_var.set(False)
+                self.observation_changed()
+                self.persist_twigs()
+            if self.twigs_window and self.twigs_window.winfo_exists() and self.twigs_window.state() != 'withdrawn':
+                self.twigs_window.withdraw()
+                self.panel_hidden_by_minimize = True
+            if self.twigs['pet_enabled'] and self.twigs['desktop_pet'] and not self.desktop_suppressed and not self.desktop_pet_window:
+                self.desktop_pet_window = DesktopPet(self)
+        elif state == 'normal':
+            if self.desktop_pet_window:
+                self.hide_desktop_pet()
+            if self.panel_hidden_by_minimize and self.twigs_window and self.twigs_window.winfo_exists():
+                self.twigs_window.deiconify()
+            self.panel_hidden_by_minimize = False
+            self.desktop_suppressed = False
+
+    def hide_desktop_pet(self):
+        desktop, self.desktop_pet_window = self.desktop_pet_window, None
+        if desktop:
+            self.desktop_suppressed = True
+            desktop.destroy()
+
+    def restore_from_desktop(self):
+        self.deiconify()
+        self.lift()
+        self.sync_desktop_pet()
 
     def open_twigs(self):
         if self.twigs_window and self.twigs_window.winfo_exists():
@@ -635,6 +713,7 @@ class App(tk.Tk):
                     if generation == self.observation_generation and self.twigs['observe'] and not error:
                         text = str(data['reaction'])[:1000]
                         self.pet_reaction.set('Твигс: ' + text)
+                        self.react_pet('reply')
                         self.twigs['chat'].append('Твигс: ' + text)
                         self.twigs['chat'] = self.twigs['chat'][-100:]
                         self.persist_twigs()
@@ -688,10 +767,7 @@ class App(tk.Tk):
 
     def pet_tick(self):
         if self.twigs['pet_enabled']:
-            pet = self.twigs['pet']
-            pet['hunger'] = max(0, pet['hunger'] - 1)
-            pet['mood'] = max(0, pet['mood'] - 1)
-            pet['energy'] = min(100, pet['energy'] + 1)
+            twigs_state.tick(self.twigs)
             self.persist_twigs()
             if self.twigs_window and self.twigs_window.winfo_exists():
                 self.twigs_window.refresh_pet()
@@ -858,6 +934,8 @@ class App(tk.Tk):
 
     def close(self):
         self.closing.set()
+        if self.desktop_pet_window:
+            self.hide_desktop_pet()
         if self.pending_proxy:
             self.pending_proxy.stop()
             self.pending_proxy = None

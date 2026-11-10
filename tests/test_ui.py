@@ -64,6 +64,47 @@ class WindowTests(unittest.TestCase):
                 app.twigs_window.close()
             finally:
                 app.close()
+    def test_desktop_pet_minimize_restore_and_privacy(self):
+        with patch('tw1gss.load_settings', return_value={'port': '1080', 'preset': 'TCP: разделение', 'url': 'https://example.com/'}), \
+             patch('tw1gss.save_settings'), \
+             patch('twigs_state.load', return_value={**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}), \
+             patch('twigs_state.save'), patch('tw1gss.observer.snapshot') as observe:
+            app = tw1gss.App()
+            try:
+                app.update()
+                # Test the real window manager minimize path, not just the state logic.
+                app.iconify()
+                deadline = time.monotonic() + 5
+                while (not app.desktop_pet_window or not app.desktop_pet_window.winfo_ismapped()) and time.monotonic() < deadline:
+                    app.update()
+                    time.sleep(.03)
+                self.assertEqual(app.state(), 'iconic')
+                self.assertIsNotNone(app.desktop_pet_window)
+                self.assertTrue(app.desktop_pet_window.winfo_ismapped())
+                self.assertFalse(app.twigs['observe'])
+                observe.assert_not_called()
+                desktop = app.desktop_pet_window
+                desktop.perform('pet')
+                self.assertEqual(app.twigs['pet']['actions'], 1)
+                self.assertEqual(desktop.view.current_action, 'pet')
+                desktop.perform('sleep')
+                self.assertTrue(app.twigs['pet']['sleeping'])
+                self.assertEqual(desktop.view.itemcget(desktop.view.sprite, 'image'), str(desktop.view.images['sleep']))
+                desktop.perform('wake')
+                self.assertFalse(app.twigs['pet']['sleeping'])
+                app.restore_from_desktop()
+                app.update()
+                self.assertIsNone(app.desktop_pet_window)
+                self.assertEqual(app.state(), 'normal')
+                app.twigs['desktop_pet'] = False
+                app.twigs['observe'] = True
+                with patch.object(app, 'state', return_value='iconic'):
+                    app.sync_desktop_pet()
+                self.assertIsNone(app.desktop_pet_window)
+                self.assertFalse(app.twigs['observe'])
+            finally:
+                app.close()
+
 
 
 if __name__ == '__main__':
