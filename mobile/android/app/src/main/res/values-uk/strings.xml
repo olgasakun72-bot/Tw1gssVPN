@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Tw1gss Mobile — пробна версія</string>
+    <string name="subtitle">ЛОКАЛЬНИЙ SOCKS5 • ЕКСПЕРИМЕНТ</string>
+    <string name="notice">Це не VPN. Трафік інших застосунків не перенаправляється автоматично. Лише застосунки з підтримкою SOCKS5 можуть використовувати 127.0.0.1 та вибраний порт. IP не приховується. Обхід блокувань не гарантовано.</string>
+    <string name="status_off">Проксі зупинено</string>
+    <string name="status_on">Проксі працює на 127.0.0.1:%1$d</string>
+    <string name="status_error">Не вдалося запустити (помилка %1$d). Перевірте, чи вільний порт.</string>
+    <string name="port">Порт SOCKS5 (1–65535)</string>
+    <string name="split">Розділяти перше надсилання TCP (експеримент)</string>
+    <string name="start">Запустити проксі</string>
+    <string name="stop">Зупинити проксі</string>
+    <string name="invalid_port">Введіть порт від 1 до 65535.</string>
+    <string name="limits">Пробна версія: лише TCP CONNECT. UDP, розділення записів TLS, чат і системна маршрутизація ще недоступні. DNS використовує системний резолвер. Проксі без пароля доступний усім локальним застосункам.</string>
+    <string name="channel">Стан локального проксі</string>
+    <string name="notification">Локальний проксі працює. Натисніть, щоб відкрити; «Зупинити» вимикає проксі.</string>
+    <string name="pet_image">Кішка Твігс</string>
+    <string name="pet_title">Знайомтеся: Твігс</string>
+    <string name="pet_description">Невелика автономна пробна версія: реакції скидаються після закриття застосунку. Повноцінний догляд і чат ще недоступні.</string>
+    <string name="pet_hello">Привіт! Рада тебе бачити.</string>
+    <string name="pet_feed">Погодувати</string>
+    <string name="pet_pet">Погладити</string>
+    <string name="pet_play">Пограти</string>
+    <string name="pet_fed">Мур, дякую за смаколик!</string>
+    <string name="pet_petted">Мурр! Дуже приємно.</string>
+    <string name="pet_played">Нумо грати!</string>
+</resources>

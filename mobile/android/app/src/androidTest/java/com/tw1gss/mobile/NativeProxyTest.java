@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.os.Build;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.TextView;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
@@ -64,6 +65,20 @@ public final class NativeProxyTest {
             deadline = System.currentTimeMillis() + 10000;
             while (NativeProxy.isRunning() && System.currentTimeMillis() < deadline) Thread.sleep(50);
             assertFalse("Foreground service did not stop", NativeProxy.isRunning());
+        }
+    }
+
+    @Test public void twigsButtonsShowOfflineReactions() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                int[] buttons = {R.id.pet_feed, R.id.pet_pet, R.id.pet_play};
+                int[] reactions = {R.string.pet_fed, R.string.pet_petted, R.string.pet_played};
+                TextView label = activity.findViewById(R.id.pet_reaction);
+                for (int i = 0; i < buttons.length; i++) {
+                    ((Button) activity.findViewById(buttons[i])).performClick();
+                    assertEquals(activity.getString(reactions[i]), label.getText().toString());
+                }
+            });
         }
     }
 

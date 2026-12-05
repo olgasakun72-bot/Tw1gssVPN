@@ -27,6 +27,8 @@ public final class MainActivity extends Activity {
     private EditText port;
     private CheckBox split;
     private Button toggle;
+    private ImageView petImage;
+    private TextView petReaction;
     private boolean active;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
@@ -59,11 +61,11 @@ public final class MainActivity extends Activity {
         int pad = (int)(24 * getResources().getDisplayMetrics().density);
         column.setPadding(pad, pad, pad, pad);
         scroll.addView(column);
-        ImageView image = new ImageView(this);
-        image.setImageResource(R.drawable.twigs);
-        image.setAdjustViewBounds(true);
+        petImage = new ImageView(this);
+        petImage.setImageResource(R.drawable.twigs);
+        petImage.setContentDescription(getString(R.string.pet_image));
+        petImage.setAdjustViewBounds(true);
         int size = (int)(110 * getResources().getDisplayMetrics().density);
-        column.addView(image, new LinearLayout.LayoutParams(size, size));
         TextView title = text(R.string.app_name, 24, white);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         column.addView(title);
@@ -88,7 +90,27 @@ public final class MainActivity extends Activity {
         toggle.setOnClickListener(v -> toggleProxy());
         column.addView(toggle);
         column.addView(text(R.string.limits, 13, muted));
+        column.addView(text(R.string.pet_title, 20, white));
+        column.addView(petImage, new LinearLayout.LayoutParams(size, size));
+        column.addView(text(R.string.pet_description, 13, muted));
+        petReaction = text(R.string.pet_hello, 15, green);
+        petReaction.setId(R.id.pet_reaction);
+        column.addView(petReaction);
+        addPetButton(column, R.id.pet_feed, R.string.pet_feed, R.drawable.twigs_happy, R.string.pet_fed);
+        addPetButton(column, R.id.pet_pet, R.string.pet_pet, R.drawable.twigs_shy, R.string.pet_petted);
+        addPetButton(column, R.id.pet_play, R.string.pet_play, R.drawable.twigs_excited, R.string.pet_played);
         setContentView(scroll);
+    }
+
+    private void addPetButton(LinearLayout column, int id, int label, int image, int reaction) {
+        Button button = new Button(this);
+        button.setId(id);
+        button.setText(label);
+        button.setOnClickListener(v -> {
+            petImage.setImageResource(image);
+            petReaction.setText(reaction);
+        });
+        column.addView(button);
     }
 
     private void toggleProxy() {

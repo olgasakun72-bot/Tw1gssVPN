@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Tw1gss Mobile — versión preliminar</string>
+    <string name="subtitle">SOCKS5 LOCAL • EXPERIMENTAL</string>
+    <string name="notice">No es una VPN. El tráfico de otras aplicaciones no se redirige automáticamente. Solo las aplicaciones compatibles con SOCKS5 pueden usar 127.0.0.1 y el puerto elegido. No oculta tu IP. No se garantiza el acceso.</string>
+    <string name="status_off">Proxy detenido</string>
+    <string name="status_on">Proxy activo en 127.0.0.1:%1$d</string>
+    <string name="status_error">No se pudo iniciar (error %1$d). Comprueba si el puerto está ocupado.</string>
+    <string name="port">Puerto SOCKS5 (1–65535)</string>
+    <string name="split">Dividir el primer envío TCP (experimental)</string>
+    <string name="start">Iniciar proxy</string>
+    <string name="stop">Detener proxy</string>
+    <string name="invalid_port">Introduce un puerto entre 1 y 65535.</string>
+    <string name="limits">Versión preliminar: solo TCP CONNECT. UDP, la división de registros TLS, el chat y el enrutamiento de todo el dispositivo aún no están disponibles. DNS usa el sistema. Cualquier aplicación local puede usar el proxy sin autenticación.</string>
+    <string name="channel">Estado del proxy local</string>
+    <string name="notification">El proxy local está activo. Toca para abrir; usa Detener para desconectar.</string>
+    <string name="pet_image">La gata Twigs</string>
+    <string name="pet_title">Conoce a Twigs</string>
+    <string name="pet_description">Una pequeña prueba sin conexión: las reacciones se reinician al cerrar la aplicación. El cuidado completo y el chat aún no están disponibles.</string>
+    <string name="pet_hello">¡Hola! Me alegra verte.</string>
+    <string name="pet_feed">Alimentar</string>
+    <string name="pet_pet">Acariciar</string>
+    <string name="pet_play">Jugar</string>
+    <string name="pet_fed">¡Mmm, gracias!</string>
+    <string name="pet_petted">¡Mrrr! Qué agradable.</string>
+    <string name="pet_played">¡Vamos a jugar!</string>
+</resources>

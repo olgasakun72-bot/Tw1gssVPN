@@ -97,6 +97,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: Tw1gss-Android-debug-preview
@@ -113,6 +114,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          zip -qry mobile-release/Tw1gss-documentation.zip README.md docs assets/logo.png
           cd mobile-release
           mv app-debug.apk Tw1gss-Android-debug.apk
           test -f Tw1gss-iOS-simulator-preview.zip
@@ -124,7 +126,7 @@ jobs:
 
           **iOS:** the ZIP is an Apple Silicon iOS Simulator app only; it is not an IPA and cannot be installed on an iPhone. It stops its proxy in the background. iPhone distribution and system-wide VPN integration are not implemented.
 
-          Both mobile versions currently support TCP CONNECT and optional first-send splitting only. UDP, TLS-record splitting, Twigs interactions and chat are not implemented. DNS is resolved by the system. The loopback proxy is unauthenticated. The proxy does not hide your IP or guarantee bypass of blocking or allowlists. The interface is available in Russian and English.
+          Both mobile versions currently support TCP CONNECT and optional first-send splitting only. UDP, TLS-record splitting, full Twigs care and chat are not implemented. A small offline Twigs reaction preview is available. DNS is resolved by the system. The loopback proxy is unauthenticated. The proxy does not hide your IP or guarantee bypass of blocking or allowlists. The mobile interface is available in English, Russian, Spanish, Ukrainian, German and Polish; other languages fall back to English. Translations need native-speaker review.
           NOTES
           tag="mobile-preview-${SOURCE_SHA:0:12}"
-          gh release create "$tag" --target "$SOURCE_SHA" --prerelease --title "Mobile preview ${SOURCE_SHA:0:12}" --notes-file notes.md Tw1gss-Android-debug.apk Tw1gss-iOS-simulator-preview.zip SHA256SUMS.txt
+          gh release create "$tag" --target "$SOURCE_SHA" --prerelease --title "Mobile preview ${SOURCE_SHA:0:12}" --notes-file notes.md Tw1gss-Android-debug.apk Tw1gss-iOS-simulator-preview.zip Tw1gss-documentation.zip SHA256SUMS.txt

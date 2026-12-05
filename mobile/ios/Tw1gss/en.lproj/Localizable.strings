@@ -1,4 +1,3 @@
-"title" = "Tw1gss Mobile Preview";
 "subtitle" = "LOCAL SOCKS5 • EXPERIMENTAL";
 "notice" = "Not a VPN. Other apps are not redirected automatically. Only apps with SOCKS5 support can use 127.0.0.1 and the chosen port. Your IP is not hidden. Bypass is not guaranteed.";
 "status_off" = "Proxy stopped";
@@ -9,4 +8,17 @@
 "start" = "Start proxy";
 "stop" = "Stop proxy";
 "invalid_port" = "Enter a port between 1 and 65535.";
-"limits" = "Simulator preview: TCP CONNECT only. The proxy stops when the app enters the background; no system-wide VPN or background routing. UDP, TLS-record splitting, Twigs care/chat and device distribution are not yet available. DNS uses the system resolver. Any local client can use this unauthenticated proxy.";
+"limits" = "Preview: TCP CONNECT only. UDP, TLS-record splitting, chat and device-wide routing are not yet available. DNS uses the system resolver. Any local app can use the proxy; there is no authentication. On iOS, the proxy stops in the background; this build is for the simulator only.";
+"channel" = "Local proxy status";
+"notification" = "Local proxy is running. Tap to open; use Stop to disconnect.";
+"pet_image" = "Twigs the cat";
+"pet_title" = "Meet Twigs";
+"pet_description" = "A small offline preview: reactions reset when the app closes. Full care and chat are not available yet.";
+"pet_hello" = "Hello! Glad to see you.";
+"pet_feed" = "Feed";
+"pet_pet" = "Pet";
+"pet_play" = "Play";
+"pet_fed" = "Mmm, thank you!";
+"pet_petted" = "Purr! That feels nice.";
+"pet_played" = "Let us play!";
+"title" = "Tw1gss Mobile Preview";

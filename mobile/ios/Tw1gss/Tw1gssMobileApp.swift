@@ -11,13 +11,14 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("port") private var port = "1080"
     @AppStorage("split") private var split = true
+    @State private var petImage = "Twigs"
+    @State private var petReaction = "pet_hello"
     @State private var running = false
     @State private var status = NSLocalizedString("status_off", comment: "")
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Image("Twigs").resizable().scaledToFit().frame(width: 110, height: 110)
                 Text("title").font(.title.bold())
                 Text("subtitle").font(.caption.bold()).foregroundColor(.green)
                 Text("notice").font(.body)
@@ -31,6 +32,16 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent).tint(.green)
                 Text("limits").font(.footnote).foregroundColor(.secondary)
+                Text("pet_title").font(.title2.bold())
+                Image(petImage).resizable().scaledToFit().frame(width: 110, height: 110)
+                    .accessibilityLabel(Text("pet_image"))
+                Text("pet_description").font(.footnote).foregroundColor(.secondary)
+                Text(LocalizedStringKey(petReaction)).foregroundColor(.green)
+                VStack(alignment: .leading) {
+                    Button("pet_feed") { react("TwigsHappy", "pet_fed") }
+                    Button("pet_pet") { react("TwigsShy", "pet_petted") }
+                    Button("pet_play") { react("TwigsExcited", "pet_played") }
+                }.buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(24)
@@ -38,6 +49,11 @@ struct ContentView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .background { stop() }
         }
+    }
+
+    private func react(_ image: String, _ reaction: String) {
+        petImage = image
+        petReaction = reaction
     }
 
     private func toggle() {
