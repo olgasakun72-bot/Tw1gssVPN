@@ -25,13 +25,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+      - name: Verify Android SDK
+        run: |
+          echo "Android SDK: $ANDROID_HOME"
+          test -d "$ANDROID_HOME"
+          ls "$ANDROID_HOME/ndk" || true
       - name: Build Android debug APK
         working-directory: mobile/android
-        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash ../ci/run_with_annotations.sh gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -59,14 +63,14 @@ jobs:
         with:
           python-version: '3.11'
       - name: Test native core on macOS
-        run: python -m unittest discover -s mobile/tests -v
+        run: bash mobile/ci/run_with_annotations.sh python -m unittest discover -s mobile/tests -v
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Build iOS simulator preview
         working-directory: mobile/ios
         run: |
           xcodegen generate
-          xcodebuild -project Tw1gssMobile.xcodeproj -scheme Tw1gssMobile -sdk iphonesimulator -configuration Debug -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
+          bash ../ci/run_with_annotations.sh xcodebuild -project Tw1gssMobile.xcodeproj -scheme Tw1gssMobile -sdk iphonesimulator -configuration Debug -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
       - name: Launch iOS simulator preview
         working-directory: mobile/ios
         run: |
