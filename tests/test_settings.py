@@ -20,7 +20,7 @@ class SettingsTests(unittest.TestCase):
             path = Path(directory) / 'config' / 'settings.json'
             values = {'port': ' 9000 ', 'preset': 'TCP: разделение', 'url': 'https://пример.рф/'}
             save_settings(values, path)
-            self.assertEqual(load_settings(path), {**values, 'port': '9000'})
+            self.assertEqual(load_settings(path), {**values, 'port': '9000', 'language': 'ru'})
             self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['url'], values['url'])
             self.assertFalse(path.with_name('settings.json.tmp').exists())
 

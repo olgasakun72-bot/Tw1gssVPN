@@ -7,6 +7,7 @@ DEFAULTS = {
     'port': '1080',
     'preset': 'TCP: разделение',
     'url': 'https://example.com/',
+    'language': 'ru',
 }
 
 
@@ -38,6 +39,8 @@ def load_settings(path=None):
                     settings[key] = data[key]
     except (OSError, UnicodeError, ValueError):
         pass
+    if settings['language'] not in ('ru', 'en'):
+        settings['language'] = 'ru'
     return settings
 
 
@@ -45,6 +48,8 @@ def save_settings(values, path=None):
     path = path or settings_path()
     data = {key: str(values.get(key, default)) for key, default in DEFAULTS.items()}
     data['port'] = str(parse_port(data['port']))
+    if data['language'] not in ('ru', 'en'):
+        raise ValueError('Unknown interface language')
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.tmp')
     try:

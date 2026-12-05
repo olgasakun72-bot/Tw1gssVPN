@@ -41,8 +41,11 @@ class WindowTests(unittest.TestCase):
                 self.assertTrue(app.ready)
                 self.assertEqual(app.address.get(), f'127.0.0.1:{port}')
                 self.assertEqual(str(app.port_entry['state']), 'disabled')
-                app.copy_brave()
-                self.assertIn(f'socks5://127.0.0.1:{port}', app.clipboard_get())
+                if os.name == 'nt':
+                    app.copy_brave()
+                    self.assertIn(f'socks5://127.0.0.1:{port}', app.clipboard_get())
+                else:
+                    self.assertEqual(str(app.brave_button['state']), 'disabled')
                 app.show_page('overview')
                 app.check()
                 deadline = time.monotonic() + 5
@@ -65,6 +68,23 @@ class WindowTests(unittest.TestCase):
                 app.twigs_window.close()
             finally:
                 app.close()
+    def test_english_preview_and_language_setting(self):
+        with patch('tw1gss.load_settings', return_value={'port': '1080', 'preset': 'TCP: разделение', 'url': 'https://example.com/', 'language': 'en'}), \
+             patch('tw1gss.save_settings') as save, \
+             patch('twigs_state.load', return_value={**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}), \
+             patch('twigs_state.save'):
+            app = tw1gss.App()
+            try:
+                app.update()
+                self.assertEqual(app.nav_buttons['overview'].cget('text'), '01    Overview')
+                self.assertEqual(app.primary_button.cget('text'), 'Start proxy')
+                self.assertEqual(app.status.get(), 'Proxy stopped')
+                app.language_choice.set('Русский')
+                self.assertTrue(app.save_clicked())
+                self.assertEqual(save.call_args.args[0]['language'], 'ru')
+            finally:
+                app.close()
+
     def test_personality_controls_and_stale_ai_replies(self):
         with patch('tw1gss.load_settings', return_value={'port': '1080', 'preset': 'TCP: разделение', 'url': 'https://example.com/'}), \
              patch('tw1gss.save_settings'), \
