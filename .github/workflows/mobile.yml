@@ -90,3 +90,41 @@ jobs:
           name: Tw1gss-iOS-simulator-preview
           path: Tw1gss-iOS-simulator-preview.zip
           if-no-files-found: error
+  publish-preview:
+    needs: [core, android, ios]
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-mobile-preview]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Tw1gss-Android-debug-preview
+          path: mobile-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: Tw1gss-iOS-simulator-preview
+          path: mobile-release
+      - name: Publish experimental mobile preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mobile-release
+          mv app-debug.apk Tw1gss-Android-debug.apk
+          test -f Tw1gss-iOS-simulator-preview.zip
+          sha256sum Tw1gss-* > SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          Early, limited mobile previews — not full ports of the desktop app.
+
+          **Android:** the APK is a debug-signed testing build for Android 8+. It starts a local SOCKS5 TCP proxy with a foreground service. It does not route device-wide traffic; apps must explicitly support SOCKS5. Do not treat this debug APK as a production security product.
+
+          **iOS:** the ZIP is an Apple Silicon iOS Simulator app only; it is not an IPA and cannot be installed on an iPhone. It stops its proxy in the background. iPhone distribution and system-wide VPN integration are not implemented.
+
+          Both mobile versions currently support TCP CONNECT and optional first-send splitting only. UDP, TLS-record splitting, Twigs interactions and chat are not implemented. DNS is resolved by the system. The loopback proxy is unauthenticated. The proxy does not hide your IP or guarantee bypass of blocking or allowlists. The interface is available in Russian and English.
+          NOTES
+          tag="mobile-preview-${SOURCE_SHA:0:12}"
+          gh release create "$tag" --target "$SOURCE_SHA" --prerelease --title "Mobile preview ${SOURCE_SHA:0:12}" --notes-file notes.md Tw1gss-Android-debug.apk Tw1gss-iOS-simulator-preview.zip SHA256SUMS.txt

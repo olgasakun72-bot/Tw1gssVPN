@@ -70,9 +70,11 @@ public final class MainActivity extends Activity {
         column.addView(text(R.string.subtitle, 12, green));
         column.addView(text(R.string.notice, 15, white));
         status = text(R.string.status_off, 18, green);
+        status.setId(R.id.proxy_status);
         column.addView(status);
         column.addView(text(R.string.port, 14, muted));
         port = new EditText(this);
+        port.setId(R.id.port_entry);
         port.setSingleLine(true); port.setInputType(InputType.TYPE_CLASS_NUMBER);
         port.setTextColor(white); port.setHintTextColor(muted);
         port.setText(getPreferences(MODE_PRIVATE).getString("port", "1080"));
@@ -81,6 +83,7 @@ public final class MainActivity extends Activity {
         split.setChecked(getPreferences(MODE_PRIVATE).getBoolean("split", true));
         column.addView(split);
         toggle = new Button(this);
+        toggle.setId(R.id.proxy_toggle);
         toggle.setText(R.string.start);
         toggle.setOnClickListener(v -> toggleProxy());
         column.addView(toggle);

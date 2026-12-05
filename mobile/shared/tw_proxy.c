@@ -33,6 +33,7 @@ typedef struct Client {
 } Client;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t clients_drained = PTHREAD_COND_INITIALIZER;
 static int running = 0, split_profile = 0, listener = -1, client_count = 0;
 static pthread_t accept_thread;
 static Client *clients = NULL;
@@ -192,6 +193,7 @@ static void *serve_client(void *arg) {
     if (*p) *p = client->next;
     int local = client->local, remote = client->remote;
     client_count--;
+    pthread_cond_broadcast(&clients_drained);
     pthread_mutex_unlock(&lock);
     if (remote >= 0) close(remote);
     close(local);
@@ -261,6 +263,10 @@ void tw_proxy_stop(void) {
     pthread_mutex_unlock(&lock);
     pthread_join(thread, NULL);
     pthread_mutex_lock(&lock);
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 1;
+    while (client_count && pthread_cond_timedwait(&clients_drained, &lock, &deadline) == 0) { }
     listener = -1;
     close(fd);
     pthread_mutex_unlock(&lock);

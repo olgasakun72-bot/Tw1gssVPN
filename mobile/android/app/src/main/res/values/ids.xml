@@ -1,0 +1,5 @@
+<resources>
+    <item name="port_entry" type="id" />
+    <item name="proxy_toggle" type="id" />
+    <item name="proxy_status" type="id" />
+</resources>
