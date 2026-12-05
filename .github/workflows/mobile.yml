@@ -70,7 +70,7 @@ jobs:
         working-directory: mobile/ios
         run: |
           xcodegen generate
-          bash ../ci/run_with_annotations.sh xcodebuild -project Tw1gssMobile.xcodeproj -scheme Tw1gssMobile -sdk iphonesimulator -configuration Debug -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
+          bash ../ci/run_with_annotations.sh xcodebuild -quiet -project Tw1gssMobile.xcodeproj -scheme Tw1gssMobile -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -configuration Debug -derivedDataPath DerivedData ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
       - name: Launch iOS simulator preview
         working-directory: mobile/ios
         run: |

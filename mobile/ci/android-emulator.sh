@@ -16,4 +16,5 @@ for path in glob.glob('app/build/outputs/androidTest-results/connected/**/*.xml'
 PY
   exit 1
 fi
+bash ../ci/run_with_annotations.sh adb install -r app/build/outputs/apk/debug/app-debug.apk
 bash ../ci/run_with_annotations.sh adb shell am start -n com.tw1gss.mobile/.MainActivity
