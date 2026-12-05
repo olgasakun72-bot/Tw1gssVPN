@@ -1,2 +1,9 @@
 __pycache__/
 *.py[cod]
+
+# Native mobile builds and local SDK settings
+.gradle/
+mobile/android/local.properties
+mobile/android/**/build/
+mobile/ios/DerivedData/
+mobile/ios/*.xcodeproj/

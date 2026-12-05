@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Tw1gss Mobile Preview</string>
+    <string name="subtitle">LOCAL SOCKS5 • EXPERIMENTAL</string>
+    <string name="notice">Not a VPN. Other apps are not redirected automatically. Only apps with SOCKS5 support can use 127.0.0.1 and the chosen port. Your IP is not hidden. Bypass is not guaranteed.</string>
+    <string name="status_off">Proxy stopped</string>
+    <string name="status_on">Proxy running on 127.0.0.1:%1$d</string>
+    <string name="status_error">Could not start (error %1$d). Check whether the port is in use.</string>
+    <string name="port">SOCKS5 port (1–65535)</string>
+    <string name="split">Split the first TCP send (experimental)</string>
+    <string name="start">Start proxy</string>
+    <string name="stop">Stop proxy</string>
+    <string name="invalid_port">Enter a port between 1 and 65535.</string>
+    <string name="limits">Preview: TCP CONNECT only. UDP, TLS-record splitting, Twigs care/chat and device-wide routing are not yet available. DNS uses the system resolver. Any local app can use the proxy; there is no authentication.</string>
+    <string name="channel">Local proxy status</string>
+    <string name="notification">Local proxy is running. Tap to open; use Stop to disconnect.</string>
+</resources>
