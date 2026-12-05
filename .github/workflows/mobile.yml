@@ -49,7 +49,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: cd mobile/android && gradle --no-daemon :app:connectedDebugAndroidTest && adb shell am start -n com.tw1gss.mobile/.MainActivity
+          script: cd mobile/android && bash ../ci/android-emulator.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Tw1gss-Android-debug-preview
