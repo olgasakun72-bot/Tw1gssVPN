@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">Tw1gss Mobile — wersja próbna</string>
+    <string name="subtitle">LOKALNY SOCKS5 • EKSPERYMENT</string>
+    <string name="notice">To nie jest VPN. Ruch innych aplikacji nie jest przekierowywany automatycznie. Tylko aplikacje obsługujące SOCKS5 mogą używać 127.0.0.1 i wybranego portu. Adres IP nie jest ukrywany. Obejście blokad nie jest gwarantowane.</string>
+    <string name="status_off">Proxy zatrzymane</string>
+    <string name="status_on">Proxy działa na 127.0.0.1:%1$d</string>
+    <string name="status_error">Nie udało się uruchomić (błąd %1$d). Sprawdź, czy port jest wolny.</string>
+    <string name="port">Port SOCKS5 (1–65535)</string>
+    <string name="split">Podziel pierwsze wysłanie TCP (eksperymentalne)</string>
+    <string name="start">Uruchom proxy</string>
+    <string name="stop">Zatrzymaj proxy</string>
+    <string name="invalid_port">Wpisz port od 1 do 65535.</string>
+    <string name="limits">Wersja próbna: tylko TCP CONNECT. UDP, dzielenie rekordów TLS, czat i przekierowanie ruchu całego urządzenia nie są jeszcze dostępne. DNS korzysta z systemu. Każda lokalna aplikacja może używać proxy bez uwierzytelnienia.</string>
+    <string name="channel">Stan lokalnego proxy</string>
+    <string name="notification">Lokalne proxy działa. Dotknij, aby otworzyć; przycisk Zatrzymaj rozłącza proxy.</string>
+    <string name="pet_image">Kotka Twigs</string>
+    <string name="pet_title">Poznaj Twigs</string>
+    <string name="pet_description">Mała wersja próbna offline: reakcje resetują się po zamknięciu aplikacji. Pełna opieka i czat nie są jeszcze dostępne.</string>
+    <string name="pet_hello">Cześć! Miło cię widzieć.</string>
+    <string name="pet_feed">Nakarm</string>
+    <string name="pet_pet">Pogłaszcz</string>
+    <string name="pet_play">Baw się</string>
+    <string name="pet_fed">Mrr, dziękuję!</string>
+    <string name="pet_petted">Mrrr! Jak miło.</string>
+    <string name="pet_played">Pobawmy się!</string>
+    <string name="copy_address">Kopiuj adres SOCKS5</string>
+    <string name="copied">Adres skopiowany</string>
+</resources>

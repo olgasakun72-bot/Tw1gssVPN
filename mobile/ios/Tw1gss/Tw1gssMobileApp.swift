@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct Tw1gssMobileApp: App {
@@ -11,33 +12,73 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("port") private var port = "1080"
     @AppStorage("split") private var split = true
+    @State private var petImage = "Twigs"
+    @State private var petReaction = "pet_hello"
     @State private var running = false
+    @State private var activePort = 0
+    @State private var copied = false
     @State private var status = NSLocalizedString("status_off", comment: "")
+    private let background = Color(red: 17/255, green: 24/255, blue: 26/255)
+    private let card = Color(red: 29/255, green: 40/255, blue: 40/255)
+    private let mint = Color(red: 182/255, green: 214/255, blue: 144/255)
+    private let muted = Color(red: 186/255, green: 204/255, blue: 191/255)
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Image("Twigs").resizable().scaledToFit().frame(width: 110, height: 110)
-                Text("title").font(.title.bold())
-                Text("subtitle").font(.caption.bold()).foregroundColor(.green)
-                Text("notice").font(.body)
-                Text(status).font(.headline).foregroundColor(.green)
-                Text("port").font(.subheadline)
-                TextField("1080", text: $port)
-                    .keyboardType(.numberPad).textFieldStyle(.roundedBorder).disabled(running)
-                Toggle("split", isOn: $split).disabled(running)
-                Button { toggle() } label: {
-                    if running { Text("stop") } else { Text("start") }
+                Text("title").font(.title.bold()).foregroundColor(.white)
+                Text("subtitle").font(.caption.bold()).foregroundColor(mint)
+                Text("notice").font(.body).foregroundColor(muted)
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(status).font(.headline).foregroundColor(mint)
+                    Text("port").font(.subheadline).foregroundColor(muted)
+                    TextField("1080", text: $port)
+                        .keyboardType(.numberPad).textFieldStyle(.roundedBorder).disabled(running)
+                    Toggle("split", isOn: $split).disabled(running)
+                        .foregroundColor(.white).tint(mint)
+                    Button { toggle() } label: {
+                        if running { Text("stop") } else { Text("start") }
+                    }
+                    .buttonStyle(.borderedProminent).tint(mint).foregroundColor(background)
+                    Button {
+                        guard running, activePort > 0 else { return }
+                        UIPasteboard.general.string = "127.0.0.1:\(activePort)"
+                        copied = true
+                    } label: {
+                        if copied { Text("copied") } else { Text("copy_address") }
+                    }
+                    .buttonStyle(.bordered).tint(mint).disabled(!running)
                 }
-                .buttonStyle(.borderedProminent).tint(.green)
-                Text("limits").font(.footnote).foregroundColor(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20).background(card, in: RoundedRectangle(cornerRadius: 18))
+                Text("limits").font(.footnote).foregroundColor(muted)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("pet_title").font(.title2.bold()).foregroundColor(.white)
+                    Image(petImage).resizable().scaledToFit().frame(width: 110, height: 110)
+                        .accessibilityLabel(Text("pet_image"))
+                    Text("pet_description").font(.footnote).foregroundColor(muted)
+                    Text(LocalizedStringKey(petReaction)).foregroundColor(mint)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button("pet_feed") { react("TwigsHappy", "pet_fed") }
+                        Button("pet_pet") { react("TwigsShy", "pet_petted") }
+                        Button("pet_play") { react("TwigsExcited", "pet_played") }
+                    }.buttonStyle(.bordered).tint(mint)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20).background(card, in: RoundedRectangle(cornerRadius: 18))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(24)
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(20)
         }
+        .background(background.ignoresSafeArea())
         .onChange(of: scenePhase) { phase in
             if phase == .background { stop() }
         }
+    }
+
+    private func react(_ image: String, _ reaction: String) {
+        petImage = image
+        petReaction = reaction
     }
 
     private func toggle() {
@@ -49,9 +90,12 @@ struct ContentView: View {
         let result = tw_proxy_start(Int32(value), split ? 1 : 0)
         if result == 0 {
             running = true
+            activePort = value
+            copied = false
             status = String(format: NSLocalizedString("status_on", comment: ""), value)
         } else {
             running = false
+            activePort = 0
             status = String(format: NSLocalizedString("status_error", comment: ""), result)
         }
     }
@@ -59,6 +103,8 @@ struct ContentView: View {
     private func stop() {
         tw_proxy_stop()
         running = false
+        activePort = 0
+        copied = false
         status = NSLocalizedString("status_off", comment: "")
     }
 }

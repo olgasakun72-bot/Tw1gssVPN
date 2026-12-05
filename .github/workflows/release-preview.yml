@@ -5,6 +5,12 @@ on:
     branches:
       - '**'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      bundle_only:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,7 +18,7 @@ permissions:
 jobs:
   build:
     # Explicit opt-in: ordinary pushes do not publish releases.
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[publish-preview]')
+    if: inputs.bundle_only || github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[publish-preview]') || startsWith(github.event.head_commit.message, '[publish-mobile-preview]')
     strategy:
       fail-fast: false
       matrix:
@@ -52,7 +58,11 @@ jobs:
           Start-Sleep -Seconds 8
           if ($process.HasExited) { throw "Packaged app exited with code $($process.ExitCode)" }
           Stop-Process -Id $process.Id -Force
-          Compress-Archive -Path dist/Tw1gssDPI.exe,README.md -DestinationPath Tw1gssDPI-Windows-x64.zip
+          New-Item -ItemType Directory -Force -Path release-package/assets | Out-Null
+          Copy-Item dist/Tw1gssDPI.exe,README.md release-package/
+          Copy-Item -Recurse docs release-package/docs
+          Copy-Item assets/logo.png release-package/assets/
+          Compress-Archive -Path release-package/* -DestinationPath Tw1gssDPI-Windows-x64.zip
       - name: Build Linux
         if: runner.os == 'Linux'
         run: |
@@ -80,6 +90,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: ${{ !inputs.bundle_only }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -108,7 +119,7 @@ jobs:
 
           - Windows x64, Linux x86_64 and macOS: see the architecture in the macOS filename. Builds are unsigned; macOS is not notarized.
           - English interface is partial; privacy notices and other sections remain in Russian.
-          - Android, iOS and other platforms are not implemented. Windows-specific monitoring, media and sound are not available on Linux/macOS.
+          - Separate Android and iOS simulator previews are available in the mobile releases; these are not full ports, and no installable iPhone IPA is available. Windows-specific monitoring, media and sound are not available on Linux/macOS.
           - Experimental SOCKS5 UDP ASSOCIATE supports IPv4 only, not IPv6 or SOCKS fragmentation. Apps must support SOCKS UDP. TCP/TLS shaping does not apply to UDP.
           - No guarantee of bypassing restrictions or allowlists. This is not a VPN and does not hide your IP address.
           EOF

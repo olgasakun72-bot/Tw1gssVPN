@@ -10,7 +10,19 @@
     <string name="start">Start proxy</string>
     <string name="stop">Stop proxy</string>
     <string name="invalid_port">Enter a port between 1 and 65535.</string>
-    <string name="limits">Preview: TCP CONNECT only. UDP, TLS-record splitting, Twigs care/chat and device-wide routing are not yet available. DNS uses the system resolver. Any local app can use the proxy; there is no authentication.</string>
+    <string name="limits">Preview: TCP CONNECT only. UDP, TLS-record splitting, chat and device-wide routing are not yet available. DNS uses the system resolver. Any local app can use the proxy; there is no authentication.</string>
     <string name="channel">Local proxy status</string>
     <string name="notification">Local proxy is running. Tap to open; use Stop to disconnect.</string>
+    <string name="pet_image">Twigs the cat</string>
+    <string name="pet_title">Meet Twigs</string>
+    <string name="pet_description">A small offline preview: reactions reset when the app closes. Full care and chat are not available yet.</string>
+    <string name="pet_hello">Hello! Glad to see you.</string>
+    <string name="pet_feed">Feed</string>
+    <string name="pet_pet">Pet</string>
+    <string name="pet_play">Play</string>
+    <string name="pet_fed">Mmm, thank you!</string>
+    <string name="pet_petted">Purr! That feels nice.</string>
+    <string name="pet_played">Let us play!</string>
+    <string name="copy_address">Copy SOCKS5 address</string>
+    <string name="copied">Address copied</string>
 </resources>

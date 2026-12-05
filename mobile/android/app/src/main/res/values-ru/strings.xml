@@ -10,7 +10,19 @@
     <string name="start">Запустить прокси</string>
     <string name="stop">Остановить прокси</string>
     <string name="invalid_port">Введите порт от 1 до 65535.</string>
-    <string name="limits">Предварительная версия: только TCP CONNECT. UDP, разделение TLS-записей, уход за Твигс, чат и системный перехват пока недоступны. DNS — системный. Прокси без пароля доступен всем приложениям этого устройства.</string>
+    <string name="limits">Предварительная версия: только TCP CONNECT. UDP, разделение TLS-записей, чат и системный перехват пока недоступны. DNS — системный. Прокси без пароля доступен всем приложениям этого устройства.</string>
     <string name="channel">Состояние локального прокси</string>
     <string name="notification">Локальный прокси работает. Нажмите, чтобы открыть приложение; «Остановить» отключает прокси.</string>
+    <string name="pet_image">Кошка Твигс</string>
+    <string name="pet_title">Знакомьтесь: Твигс</string>
+    <string name="pet_description">Небольшая автономная пробная версия: реакции сбрасываются при закрытии приложения. Полноценный уход и чат ещё не доступны.</string>
+    <string name="pet_hello">Привет! Рада тебя видеть.</string>
+    <string name="pet_feed">Покормить</string>
+    <string name="pet_pet">Погладить</string>
+    <string name="pet_play">Поиграть</string>
+    <string name="pet_fed">Мур, спасибо за угощение!</string>
+    <string name="pet_petted">Мурр! Очень приятно.</string>
+    <string name="pet_played">Давай играть!</string>
+    <string name="copy_address">Скопировать адрес SOCKS5</string>
+    <string name="copied">Адрес скопирован</string>
 </resources>

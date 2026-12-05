@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">Tw1gss Mobile – Vorschau</string>
+    <string name="subtitle">LOKALER SOCKS5 • EXPERIMENTELL</string>
+    <string name="notice">Kein VPN. Der Datenverkehr anderer Apps wird nicht automatisch umgeleitet. Nur Apps mit SOCKS5 können 127.0.0.1 und den gewählten Port nutzen. Die IP wird nicht verborgen. Eine Umgehung ist nicht garantiert.</string>
+    <string name="status_off">Proxy gestoppt</string>
+    <string name="status_on">Proxy läuft auf 127.0.0.1:%1$d</string>
+    <string name="status_error">Start fehlgeschlagen (Fehler %1$d). Prüfe, ob der Port belegt ist.</string>
+    <string name="port">SOCKS5-Port (1–65535)</string>
+    <string name="split">Erste TCP-Sendung aufteilen (experimentell)</string>
+    <string name="start">Proxy starten</string>
+    <string name="stop">Proxy stoppen</string>
+    <string name="invalid_port">Gib einen Port zwischen 1 und 65535 ein.</string>
+    <string name="limits">Vorschau: nur TCP CONNECT. UDP, TLS-Record-Aufteilung, Chat und geräteweite Umleitung sind noch nicht verfügbar. DNS nutzt den System-Resolver. Jede lokale App kann den Proxy ohne Anmeldung nutzen.</string>
+    <string name="channel">Status des lokalen Proxys</string>
+    <string name="notification">Lokaler Proxy läuft. Zum Öffnen antippen; Stoppen trennt die Verbindung.</string>
+    <string name="pet_image">Katze Twigs</string>
+    <string name="pet_title">Das ist Twigs</string>
+    <string name="pet_description">Eine kleine Offline-Vorschau: Reaktionen werden beim Schließen zurückgesetzt. Vollständige Pflege und Chat sind noch nicht verfügbar.</string>
+    <string name="pet_hello">Hallo! Schön, dich zu sehen.</string>
+    <string name="pet_feed">Füttern</string>
+    <string name="pet_pet">Streicheln</string>
+    <string name="pet_play">Spielen</string>
+    <string name="pet_fed">Mmm, danke!</string>
+    <string name="pet_petted">Schnurr! Das ist schön.</string>
+    <string name="pet_played">Lass uns spielen!</string>
+    <string name="copy_address">SOCKS5-Adresse kopieren</string>
+    <string name="copied">Adresse kopiert</string>
+</resources>

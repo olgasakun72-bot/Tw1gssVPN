@@ -13,6 +13,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tw1gss.mobile.preview
         PRODUCT_NAME: Tw1gssMobile
+        MARKETING_VERSION: 0.0.5
+        CURRENT_PROJECT_VERSION: 5
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Tw1gss Preview
         SWIFT_OBJC_BRIDGING_HEADER: Tw1gss/Bridging-Header.h
