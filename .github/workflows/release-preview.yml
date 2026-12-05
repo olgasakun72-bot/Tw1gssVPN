@@ -58,6 +58,8 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --windowed --noupx `
             --optimize 2 --exclude-module tkinter.test --exclude-module unittest `
             --exclude-module pydoc --exclude-module doctest --exclude-module test `
+            --exclude-module distutils --exclude-module lib2to3 --exclude-module xmlrpc `
+            --exclude-module sqlite3 --exclude-module asyncio.test_utils `
             --collect-submodules winrt --name Tw1gssDPI --icon assets/twigs.ico `
             --add-data "VERSION;." --add-data "assets/twigs.png;assets" `
             --add-data "assets/twigs_frames;assets/twigs_frames" `
@@ -83,9 +85,10 @@ jobs:
           }
           pyinstaller --noconfirm --clean --onefile --windowed --noupx `
             --optimize 2 --exclude-module unittest --exclude-module pydoc `
+            --exclude-module distutils --exclude-module lib2to3 `
             --hidden-import tw1gss_setup `
             --name Tw1gssSetup --add-data "VERSION;." --add-data "README.md;." `
-            --add-data "docs;docs" --add-data "assets/logo.png;assets" tw1gss_setup.py
+            --add-data "docs;docs" tw1gss_setup.py
           powershell -File installer/build-setup.ps1 -AppFile dist/Tw1gssDPI.exe
           $version = (Get-Content VERSION -Raw).Trim()
           $setup = "Tw1gss-Setup-$version.exe"
@@ -99,14 +102,14 @@ jobs:
       - name: Build Linux
         if: runner.os == 'Linux'
         run: |
-          pyinstaller --noconfirm --clean --onedir --windowed --noupx --optimize 2 --exclude-module unittest --name Tw1gssDPI --add-data 'VERSION:.' --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
+          pyinstaller --noconfirm --clean --onedir --windowed --noupx --optimize 2 --exclude-module unittest --exclude-module pydoc --exclude-module distutils --exclude-module lib2to3 --exclude-module sqlite3 --name Tw1gssDPI --add-data 'VERSION:.' --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
           xvfb-run -a sh -c 'dist/Tw1gssDPI/Tw1gssDPI & pid=$!; sleep 8; kill -0 "$pid" && kill "$pid"'
           cp VERSION dist/Tw1gssDPI/VERSION
           tar -C dist -czf Tw1gssDPI-Linux-x86_64.tar.gz Tw1gssDPI
       - name: Build macOS
         if: runner.os == 'macOS'
         run: |
-          pyinstaller --noconfirm --clean --onedir --windowed --noupx --optimize 2 --exclude-module unittest --name Tw1gssDPI --add-data 'VERSION:.' --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
+          pyinstaller --noconfirm --clean --onedir --windowed --noupx --optimize 2 --exclude-module unittest --exclude-module pydoc --exclude-module distutils --exclude-module lib2to3 --exclude-module sqlite3 --name Tw1gssDPI --add-data 'VERSION:.' --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
           dist/Tw1gssDPI.app/Contents/MacOS/Tw1gssDPI &
           pid=$!
           sleep 8

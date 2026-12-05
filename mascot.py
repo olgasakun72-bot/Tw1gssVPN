@@ -7,7 +7,7 @@ from pet_personality import Personality
 
 
 class MascotView(tk.Canvas):
-    def __init__(self, parent, app, background='#11181a', **kwargs):
+    def __init__(self, parent, app, background='#10002b', **kwargs):
         super().__init__(parent, width=168, height=164, bg=background, highlightthickness=0, **kwargs)
         self.app = app
         self.personality = Personality()

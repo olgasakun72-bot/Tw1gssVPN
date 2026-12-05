@@ -90,6 +90,14 @@ class CatalogTests(unittest.TestCase):
             self.assertIsNone(servers.find(loaded, 'missing'))
             self.assertEqual(json.loads(path.read_text(encoding='utf-8'))[0]['host'], 'nl.example.net')
 
+    def test_supabase_key_moves_from_url_to_header(self):
+        url, key = servers.split_key('https://ref.supabase.co/rest/v1/tw1gss_servers'
+                                     '?select=*&enabled=eq.true&apikey=sb_publishable_x')
+        self.assertEqual(key, 'sb_publishable_x')
+        self.assertNotIn('apikey', url)
+        self.assertIn('enabled=eq.true', url)
+        self.assertEqual(servers.split_key('https://a/b'), ('https://a/b', None))
+
     def test_plain_http_catalog_is_rejected(self):
         with self.assertRaises(ValueError):
             servers.fetch('http://example.com/servers.json')

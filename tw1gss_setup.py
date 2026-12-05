@@ -43,14 +43,15 @@ except ImportError:  # pragma: no cover - exercised on headless Linux
 APP_NAME = 'Tw1gss'
 DATA_DIRNAME = '.tw1gss'
 MANIFEST = 'install.json'
-BG = '#11181a'
-SURFACE = '#1b2729'
-FIELD = '#111b1d'
-BORDER = '#334346'
-TEXT = '#eaf0eb'
-MUTED = '#a0b1ac'
-ACCENT = '#b6d690'
-DARK = '#172318'
+# Same violet palette as the app (#10002b … #e0aaff).
+BG = '#10002b'
+SURFACE = '#240046'
+FIELD = '#1b0136'
+BORDER = '#3c096c'
+TEXT = '#f5edff'
+MUTED = '#b9a3d6'
+ACCENT = '#c77dff'
+DARK = '#170029'
 FONT = 'Segoe UI'
 
 EXECUTABLES = {
@@ -277,9 +278,9 @@ if tk is not None:
                             fg=color, bg=parent['bg'], anchor='w', justify='left', **kwargs)
 
         def button(self, parent, text, command, primary=False):
-            bg, fg = (ACCENT, DARK) if primary else ('#30403e', TEXT)
+            bg, fg = (ACCENT, DARK) if primary else ('#2d0a52', TEXT)
             return tk.Button(parent, text=text, command=command, font=(FONT, 10, 'bold'),
-                             bg=bg, fg=fg, activebackground='#cee9ac' if primary else '#3d514e',
+                             bg=bg, fg=fg, activebackground='#e0aaff' if primary else '#4a1080',
                              activeforeground=fg, relief='flat', borderwidth=0,
                              padx=15, pady=8, cursor='hand2', highlightthickness=0)
 

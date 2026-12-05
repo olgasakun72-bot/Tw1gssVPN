@@ -18,10 +18,11 @@ struct ContentView: View {
     @State private var activePort = 0
     @State private var copied = false
     @State private var status = NSLocalizedString("status_off", comment: "")
-    private let background = Color(red: 17/255, green: 24/255, blue: 26/255)
-    private let card = Color(red: 29/255, green: 40/255, blue: 40/255)
-    private let mint = Color(red: 182/255, green: 214/255, blue: 144/255)
-    private let muted = Color(red: 186/255, green: 204/255, blue: 191/255)
+    // Violet palette shared with the desktop app (#10002b … #e0aaff).
+    private let background = Color(red: 16/255, green: 0/255, blue: 43/255)
+    private let card = Color(red: 36/255, green: 0/255, blue: 70/255)
+    private let mint = Color(red: 199/255, green: 125/255, blue: 255/255)
+    private let muted = Color(red: 185/255, green: 163/255, blue: 214/255)
 
     var body: some View {
         ScrollView {

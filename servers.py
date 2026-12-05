@@ -24,6 +24,7 @@ Nothing here touches the network at import time and no dependency is required.
 import json
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -129,6 +130,30 @@ def save_local(servers, path=None):
     return path
 
 
+def split_key(url):
+    """Pull a Supabase ``apikey``/``key`` out of a catalog URL.
+
+    PostgREST needs the project's *publishable* key on every request. Users paste
+    it into the URL because that is the one string they copy from Supabase, so we
+    lift it into a header and keep it out of logs and the saved settings.
+    Returns ``(clean_url, api_key)``.
+    """
+    parts = urllib.parse.urlsplit(str(url or '').strip())
+    if not parts.query:
+        return str(url or '').strip(), None
+    pairs = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    key = None
+    kept = []
+    for name, value in pairs:
+        if name.lower() in ('apikey', 'key') and value and key is None:
+            key = value
+        else:
+            kept.append((name, value))
+    clean = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path,
+                                     urllib.parse.urlencode(kept), ''))
+    return clean, key
+
+
 def fetch(url, timeout=FETCH_TIMEOUT):
     """Download and parse a catalog URL.
 
@@ -139,12 +164,14 @@ def fetch(url, timeout=FETCH_TIMEOUT):
     text = str(url or '').strip()
     if not text:
         return []
-    if not text.lower().startswith('https://'):
+    clean, api_key = split_key(text)
+    if not clean.lower().startswith('https://'):
         raise ValueError('Каталог серверов должен быть https:// адресом')
-    request = urllib.request.Request(text, headers={
-        'Accept': 'application/json',
-        'User-Agent': 'Tw1gss/1.0 catalog',
-    })
+    headers = {'Accept': 'application/json', 'User-Agent': 'Tw1gss/1.0 catalog'}
+    if api_key:
+        headers['apikey'] = api_key
+        headers['Authorization'] = f'Bearer {api_key}'
+    request = urllib.request.Request(clean, headers=headers)
     context = ssl.create_default_context()
     try:
         with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
@@ -152,7 +179,8 @@ def fetch(url, timeout=FETCH_TIMEOUT):
                 raise OSError(f'Каталог ответил кодом {response.status}')
             raw = response.read(MAX_BYTES + 1)
     except urllib.error.HTTPError as exc:
-        raise OSError(f'Каталог недоступен: HTTP {exc.code}') from None
+        hint = ' — проверьте ключ apikey и политику RLS' if exc.code in (401, 403) else ''
+        raise OSError(f'Каталог недоступен: HTTP {exc.code}{hint}') from None
     except urllib.error.URLError as exc:
         raise OSError(f'Не удалось получить каталог: {exc.reason}') from None
     if len(raw) > MAX_BYTES:

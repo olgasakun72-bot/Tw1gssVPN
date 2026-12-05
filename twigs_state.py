@@ -19,8 +19,8 @@ DEFAULT = {
     'desktop_reactions': False,
     'observe': False,
     'auto_react': True,
-    'theme': 'Зелёная',
-    'colors': {'background': '#11181a', 'surface': '#1b2729', 'text': '#eaf0eb', 'accent': '#b6d690'},
+    'theme': 'Фиолетовая',
+    'colors': {'background': '#10002b', 'surface': '#240046', 'text': '#f5edff', 'accent': '#c77dff'},
     'model': '',
     'personality': {'preset': 'Нежная', 'traits': dict(PRESETS['Нежная']),
                     'adult': False, 'profanity': False, 'insults': False, 'ai_phrases': False},
@@ -42,7 +42,7 @@ def validated(data):
     for key in ('terms_seen', 'splash', 'motion', 'sound', 'pet_enabled', 'desktop_pet', 'desktop_reactions', 'observe', 'auto_react'):
         if isinstance(data.get(key), bool):
             result[key] = data[key]
-    if data.get('theme') in ('Зелёная', 'Синяя', 'Красная', 'Монохромная', 'Своя'):
+    if data.get('theme') in ('Фиолетовая', 'Монохромная', 'Своя', 'Зелёная', 'Синяя', 'Красная'):
         result['theme'] = data['theme']
     if isinstance(data.get('model'), str):
         result['model'] = data['model'][:200]

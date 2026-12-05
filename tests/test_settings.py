@@ -65,6 +65,19 @@ class SettingsTests(unittest.TestCase):
             path.write_text('{"whitelist_enabled": "yes"}', encoding='utf-8')
             self.assertFalse(load_settings(path)['whitelist_enabled'])
 
+    def test_catalog_defaults_and_seen_flag(self):
+        from settings import DEFAULT_CATALOG
+        self.assertTrue(DEFAULT_CATALOG.startswith('https://'))
+        self.assertIn('tw1gss_servers', DEFAULT_CATALOG)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            save_settings({'port': '1080', 'catalog_seen': True}, path)
+            loaded = load_settings(path)
+            self.assertTrue(loaded['catalog_seen'])
+            self.assertEqual(loaded['catalog_url'], '')
+            path.write_text('{"catalog_seen": "yes"}', encoding='utf-8')
+            self.assertFalse(load_settings(path)['catalog_seen'])
+
     def test_windows_appdata_location(self):
         with patch.dict('os.environ', {'APPDATA': '/appdata'}):
             self.assertEqual(settings_path(), Path('/appdata/Tw1gssDPI/settings.json'))

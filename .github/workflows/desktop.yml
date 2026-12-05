@@ -39,7 +39,7 @@ jobs:
       - name: Build Linux preview
         if: runner.os == 'Linux'
         run: |
-          pyinstaller --noconfirm --clean --onedir --windowed --name Tw1gssDPI --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
+          pyinstaller --noconfirm --clean --onedir --windowed --noupx --optimize 2 --exclude-module unittest --exclude-module pydoc --name Tw1gssDPI --add-data 'VERSION:.' --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
           tar -C dist -czf Tw1gssDPI-Linux-x86_64.tar.gz Tw1gssDPI
       - name: Smoke test Linux executable
         if: runner.os == 'Linux'
@@ -48,7 +48,7 @@ jobs:
       - name: Build macOS preview
         if: runner.os == 'macOS'
         run: |
-          pyinstaller --noconfirm --clean --onedir --windowed --name Tw1gssDPI --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
+          pyinstaller --noconfirm --clean --onedir --windowed --noupx --optimize 2 --exclude-module unittest --exclude-module pydoc --name Tw1gssDPI --add-data 'VERSION:.' --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
           cd dist
           zip -qry ../Tw1gssDPI-macOS-$(uname -m).zip Tw1gssDPI.app
       - name: Smoke test macOS executable

@@ -17,7 +17,18 @@ DEFAULTS = {
     'chain': '',
     # Optional HTTPS endpoint that returns the server catalog as JSON.
     'catalog_url': '',
+    'catalog_seen': False,
 }
+
+# Catalogue published for the test VPN relays. Queried anonymously through
+# PostgREST with the project's publishable key kept in the query string; the app
+# moves it into a header, so it never reaches a footer or a log line.
+DEFAULT_CATALOG = (
+    'https://zixqwqfzvsyodxuarbpv.supabase.co/rest/v1/tw1gss_servers'
+    '?select=name,country,city,host,port,protocol,kind'
+    '&enabled=eq.true&order=country'
+    '&apikey=sb_publishable_KQZNIIGh0jsiiK1ZtPYNIA_Gx1Ckkok'
+)
 
 
 def settings_path():
@@ -57,7 +68,7 @@ def load_settings(path=None):
         data = json.loads(path.read_text(encoding='utf-8'))
         if isinstance(data, dict):
             for key in settings:
-                if key == 'whitelist_enabled':
+                if key in ('whitelist_enabled', 'catalog_seen'):
                     if isinstance(data.get(key), bool):
                         settings[key] = data[key]
                 elif isinstance(data.get(key), str) and len(data[key]) <= 2048:
@@ -74,6 +85,7 @@ def save_settings(values, path=None):
     data = {key: str(values.get(key, default)) for key, default in DEFAULTS.items()}
     data['port'] = str(parse_port(data['port']))
     data['whitelist_enabled'] = bool(values.get('whitelist_enabled', DEFAULTS['whitelist_enabled']))
+    data['catalog_seen'] = bool(values.get('catalog_seen', DEFAULTS['catalog_seen']))
     data['whitelist_hosts'] = _clean_list(data['whitelist_hosts'])
     data['blocked_hosts'] = _clean_list(data['blocked_hosts'])
     data['server'] = _clean_label(data['server'])

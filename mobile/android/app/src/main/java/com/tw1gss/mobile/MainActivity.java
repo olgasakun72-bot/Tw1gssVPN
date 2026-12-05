@@ -27,11 +27,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 public final class MainActivity extends Activity {
-    private static final int BACKGROUND = Color.rgb(17, 24, 26);
-    private static final int CARD = Color.rgb(29, 40, 40);
-    private static final int WHITE = Color.rgb(234, 240, 235);
-    private static final int MUTED = Color.rgb(186, 204, 191);
-    private static final int GREEN = Color.rgb(182, 214, 144);
+    // Violet palette shared with the desktop app:
+    // #10002b #240046 #3c096c #5a189a #7b2cbf #9d4edd #c77dff #e0aaff
+    private static final int BACKGROUND = Color.rgb(16, 0, 43);
+    private static final int CARD = Color.rgb(36, 0, 70);
+    private static final int WHITE = Color.rgb(245, 237, 255);
+    private static final int MUTED = Color.rgb(185, 163, 214);
+    private static final int GREEN = Color.rgb(199, 125, 255);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView status;
     private EditText port;
@@ -92,8 +94,8 @@ public final class MainActivity extends Activity {
         view.setTypeface(null, Typeface.BOLD);
         view.setTextColor(primary ? BACKGROUND : WHITE);
         view.setMinHeight(dp(48));
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.rgb(106, 140, 103)),
-                shape(primary ? GREEN : Color.rgb(49, 66, 61), 12), null));
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.rgb(123, 44, 191)),
+                shape(primary ? GREEN : Color.rgb(45, 10, 82), 12), null));
         return view;
     }
 

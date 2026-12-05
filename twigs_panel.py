@@ -55,7 +55,7 @@ class TwigsPanel(tk.Toplevel):
 
     def make_pet(self):
         self.header(self.pet_tab, 'Твигс', 'Питомец отдыхает, пока приложение закрыто. Уход и разговоры хранятся локально.')
-        self.pet_view = MascotView(self.pet_tab, self.app, background='#1b2729')
+        self.pet_view = MascotView(self.pet_tab, self.app, background='#240046')
         self.pet_view.pack(anchor='w')
         self.pet_info = tk.StringVar()
         ttk.Label(self.pet_tab, textvariable=self.pet_info, font=('Segoe UI', 11), justify='left').pack(anchor='w', pady=8)
@@ -91,7 +91,7 @@ class TwigsPanel(tk.Toplevel):
         self.model_box.bind('<<ComboboxSelected>>', self.model_selected)
         ttk.Button(row, text='Найти модели', command=self.find_models).pack(side='left')
         ttk.Button(row, text='Как настроить?', command=self.setup_ollama).pack(side='left', padx=8)
-        self.chat_log = tk.Text(self.chat_tab, height=13, wrap='word', state='disabled', bg='#111b1d', fg='#eaf0eb', insertbackground='#eaf0eb', relief='flat')
+        self.chat_log = tk.Text(self.chat_tab, height=13, wrap='word', state='disabled', bg='#111b1d', fg='#f5edff', insertbackground='#f5edff', relief='flat')
         self.chat_log.pack(fill='both', expand=True, pady=(0, 8))
         for line in self.app.twigs['chat']:
             self.append_chat(line, persist=False)
@@ -297,7 +297,7 @@ class TwigsPanel(tk.Toplevel):
         row = ttk.Frame(self.prefs_tab)
         row.pack(fill='x', pady=5)
         self.theme = tk.StringVar(value=self.app.twigs['theme'])
-        box = ttk.Combobox(row, textvariable=self.theme, values=('Зелёная', 'Синяя', 'Красная', 'Монохромная', 'Своя'), state='readonly')
+        box = ttk.Combobox(row, textvariable=self.theme, values=('Фиолетовая', 'Монохромная'), state='readonly')
         box.pack(side='left')
         box.bind('<<ComboboxSelected>>', lambda event: self.change_theme())
         ttk.Button(row, text='Сбросить цвета', command=self.reset_colors).pack(side='left', padx=8)
@@ -322,8 +322,8 @@ class TwigsPanel(tk.Toplevel):
         self.app.set_theme(self.theme.get())
 
     def reset_colors(self):
-        self.theme.set('Зелёная')
-        self.app.set_theme('Зелёная')
+        self.theme.set('Фиолетовая')
+        self.app.set_theme('Фиолетовая')
 
     def choose_color(self, key):
         picked = colorchooser.askcolor(color=self.app.twigs['colors'][key], parent=self, title='Выберите цвет')[1]

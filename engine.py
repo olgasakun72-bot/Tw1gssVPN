@@ -90,7 +90,7 @@ async def write_first(writer, data, tcp_split, tls_split):
             await asyncio.sleep(0.01)
 
 
-async def relay(reader, writer, profile=None):
+async def relay(reader, writer, profile=None, counter=None):
     first = True
     try:
         while True:
@@ -108,6 +108,8 @@ async def relay(reader, writer, profile=None):
             else:
                 writer.write(data)
                 await writer.drain()
+            if counter is not None:
+                counter(len(data))
             first = False
     except (ConnectionError, OSError):
         writer.close()
@@ -170,6 +172,10 @@ class ProxyServer:
             self.chain.insert(0, upstream)
         self.relay_failures = 0
         self.relay_successes = 0
+        # Counters read by the interface to show live throughput; they never
+        # record destinations or content, only a byte total.
+        self.bytes_sent = 0
+        self.bytes_received = 0
         self.thread = None
         self.loop = None
         self.stop_event = None
@@ -266,8 +272,8 @@ class ProxyServer:
             sock = remote_writer.get_extra_info('socket')
             if sock:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            await asyncio.gather(relay(client_reader, remote_writer, self.profile),
-                                 relay(remote_reader, client_writer))
+            await asyncio.gather(relay(client_reader, remote_writer, self.profile, self.count_sent),
+                                 relay(remote_reader, client_writer, None, self.count_received))
         except (OSError, ValueError, UnicodeError, asyncio.IncompleteReadError, asyncio.TimeoutError):
             pass
         finally:
@@ -283,6 +289,12 @@ class ProxyServer:
                     except (OSError, ConnectionError):
                         pass
             self.tasks.discard(task)
+
+    def count_sent(self, amount):
+        self.bytes_sent += amount
+
+    def count_received(self, amount):
+        self.bytes_received += amount
 
     async def _connect(self, host, port):
         """Route one destination direct, through the relay chain, or not at all."""
