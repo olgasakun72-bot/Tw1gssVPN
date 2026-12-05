@@ -14,6 +14,13 @@
 #ifndef AppFile
   #define AppFile "..\dist\Tw1gssDPI.exe"
 #endif
+; OutputDir may be overridden from the command line (/DOutDir=<absolute path>)
+; so the installer always lands where the workflow expects it.
+#ifdef OutDir
+  #define OutputDirValue OutDir
+#else
+  #define OutputDirValue "..\dist"
+#endif
 #define AppName "Tw1gss"
 #define AppPublisher "Poncho435 (AresCraftX) and Tw1gs (LumenDread)"
 #define AppUrl "https://github.com/olgasakun72-bot/Tw1gssVPN"
@@ -37,7 +44,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
 WizardStyle=modern
 UninstallDisplayIcon={app}\Tw1gssDPI.exe
-OutputDir=..\dist
+OutputDir={#OutputDirValue}
 OutputBaseFilename=Tw1gss-Setup-{#Version}
 ; Unsigned build: smart-screen warnings are expected and documented.
 CloseApplications=yes
