@@ -30,7 +30,7 @@ jobs:
         run: python -c "from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager; print('Windows media API loaded')"
       - name: Run tests with a virtual display
         if: runner.os == 'Linux'
-        run: xvfb-run -a sh -c 'openbox >/dev/null 2>&1 & python -m unittest discover -s tests -v'
+        run: xvfb-run -a sh -c 'openbox >/dev/null 2>&1 & python -m unittest discover -s tests -v' 2>&1 | tee test-output.txt
       - name: Run tests
         if: runner.os == 'Windows'
         run: python -m unittest discover -s tests -v
@@ -40,12 +40,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a sh -c 'openbox >/dev/null 2>&1 & python -m unittest discover -s tests -v' > /tmp/out.txt 2>&1 || true
-          else
-            python -m unittest discover -s tests -v > /tmp/out.txt 2>&1 || true
-          fi
-          { echo 'CI test failure:'; tail -c 3500 /tmp/out.txt; } > /tmp/tail.txt
+          f=test-output.txt
+          { echo 'CI test failure (first 2500 chars):'; head -c 2500 "$f"; echo; echo '... (tail):'; tail -c 2500 "$f"; } > /tmp/tail.txt
           gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -f body="$(cat /tmp/tail.txt)" >/dev/null || true
       - run: python -m compileall -q tw1gss.py pet_view.py widgets.py theme.py ui_helpers.py engine.py settings.py proxy_check.py twigs_panel.py twigs_state.py local_assistant.py observer.py privacy_text.py pet_personality.py mascot.py desktop_pet.py i18n.py udp_relay.py whitelist.py servers.py updater.py integrity.py
       - name: Smoke test desktop interface
