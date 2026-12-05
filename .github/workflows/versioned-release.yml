@@ -40,6 +40,10 @@ jobs:
           path: release-files
       - uses: actions/download-artifact@v4
         with:
+          name: Tw1gss-Setup-Windows
+          path: release-files
+      - uses: actions/download-artifact@v4
+        with:
           name: Tw1gss-Android-debug-preview
           path: release-files
       - uses: actions/download-artifact@v4
@@ -56,10 +60,11 @@ jobs:
           version=$(tr -d '\n\r' < VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid VERSION' >&2; exit 1; }
           tag="v$version"
-          zip -qry release-files/Tw1gss-documentation.zip README.md docs assets/logo.png
+          zip -qry release-files/Tw1gss-documentation.zip README.md RELEASE_NOTES.md docs assets/logo.png installer/Установка.txt
           cd release-files
           mv app-debug.apk Tw1gss-Android-debug.apk
           test -f Tw1gssDPI-Windows-x64.zip
+          test -f Tw1gss-Setup-Windows-x64.zip
           test -f Tw1gssDPI-Linux-x86_64.tar.gz
           test -f Tw1gssDPI-macOS-arm64.zip
           test -f Tw1gss-Android-debug.apk

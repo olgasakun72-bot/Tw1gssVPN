@@ -20,7 +20,7 @@ class SettingsTests(unittest.TestCase):
             path = Path(directory) / 'config' / 'settings.json'
             values = {'port': ' 9000 ', 'preset': 'TCP: разделение', 'url': 'https://пример.рф/'}
             save_settings(values, path)
-            self.assertEqual(load_settings(path), {**values, 'port': '9000', 'language': 'ru'})
+            self.assertEqual(load_settings(path), {**DEFAULTS, **values, 'port': '9000', 'language': 'ru'})
             self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['url'], values['url'])
             self.assertFalse(path.with_name('settings.json.tmp').exists())
 
@@ -41,6 +41,29 @@ class SettingsTests(unittest.TestCase):
             path.write_text('{"port": 12, "url": "https://test.example/"}', encoding='utf-8')
             self.assertEqual(load_settings(path)['port'], DEFAULTS['port'])
             self.assertEqual(load_settings(path)['url'], 'https://test.example/')
+
+    def test_whitelist_and_server_fields_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            values = {'port': '1080', 'whitelist_enabled': True,
+                      'whitelist_hosts': 'example.ru,  *.gosuslugi.ru ,10.0.0.0/8',
+                      'blocked_hosts': 'ads.example',
+                      'server': 'de1.example.net:1080', 'chain': '',
+                      'catalog_url': 'https://ref.supabase.co/rest/v1/tw1gss_servers?select=*'}
+            save_settings(values, path)
+            loaded = load_settings(path)
+            self.assertTrue(loaded['whitelist_enabled'])
+            self.assertEqual(loaded['whitelist_hosts'], 'example.ru *.gosuslugi.ru 10.0.0.0/8')
+            self.assertEqual(loaded['blocked_hosts'], 'ads.example')
+            self.assertEqual(loaded['server'], 'de1.example.net:1080')
+            self.assertEqual(loaded['catalog_url'], values['catalog_url'])
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['whitelist_enabled'], True)
+
+    def test_non_boolean_whitelist_flag_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            path.write_text('{"whitelist_enabled": "yes"}', encoding='utf-8')
+            self.assertFalse(load_settings(path)['whitelist_enabled'])
 
     def test_windows_appdata_location(self):
         with patch.dict('os.environ', {'APPDATA': '/appdata'}):
