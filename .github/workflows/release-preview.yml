@@ -46,7 +46,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y xvfb xauth openbox
       - name: Run Linux tests with GUI
         if: runner.os == 'Linux'
-        run: xvfb-run -a sh -c 'openbox >/dev/null 2>&1 & python -m unittest discover -s tests -v'
+        run: xvfb-run -a sh -c 'openbox >/dev/null 2>&1 & python -m unittest discover -s tests -v' 2>&1 | tee test-output.txt
+      - name: Report test failure to the commit
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          f=test-output.txt
+          { echo 'Linux GUI test failure (head):'; head -c 2500 "$f"; echo; echo '... (tail):'; tail -c 2500 "$f"; } > /tmp/tail.txt
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -f body="$(cat /tmp/tail.txt)" >/dev/null || true
       - name: Run Windows and macOS tests
         if: runner.os != 'Linux'
         run: python -m unittest discover -s tests -v
