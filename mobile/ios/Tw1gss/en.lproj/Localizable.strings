@@ -1,0 +1,12 @@
+"title" = "Tw1gss Mobile Preview";
+"subtitle" = "LOCAL SOCKS5 • EXPERIMENTAL";
+"notice" = "Not a VPN. Other apps are not redirected automatically. Only apps with SOCKS5 support can use 127.0.0.1 and the chosen port. Your IP is not hidden. Bypass is not guaranteed.";
+"status_off" = "Proxy stopped";
+"status_on" = "Proxy running on 127.0.0.1:%d";
+"status_error" = "Could not start (error %d). Check whether the port is in use.";
+"port" = "SOCKS5 port (1–65535)";
+"split" = "Split the first TCP send (experimental)";
+"start" = "Start proxy";
+"stop" = "Stop proxy";
+"invalid_port" = "Enter a port between 1 and 65535.";
+"limits" = "Simulator preview: TCP CONNECT only. The proxy stops when the app enters the background; no system-wide VPN or background routing. UDP, TLS-record splitting, Twigs care/chat and device distribution are not yet available. DNS uses the system resolver. Any local client can use this unauthenticated proxy.";

@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Tw1gss Mobile — пробная версия</string>
+    <string name="subtitle">ЛОКАЛЬНЫЙ SOCKS5 • ЭКСПЕРИМЕНТ</string>
+    <string name="notice">Это не VPN. Трафик других приложений автоматически не перенаправляется. Только приложения с поддержкой SOCKS5 могут использовать адрес 127.0.0.1 и выбранный порт. IP не скрывается. Обход блокировок не гарантирован.</string>
+    <string name="status_off">Прокси выключен</string>
+    <string name="status_on">Прокси работает на 127.0.0.1:%1$d</string>
+    <string name="status_error">Не удалось запустить (ошибка %1$d). Проверьте, свободен ли порт.</string>
+    <string name="port">Порт SOCKS5 (1–65535)</string>
+    <string name="split">Разделять первую отправку TCP (эксперимент)</string>
+    <string name="start">Запустить прокси</string>
+    <string name="stop">Остановить прокси</string>
+    <string name="invalid_port">Введите порт от 1 до 65535.</string>
+    <string name="limits">Предварительная версия: только TCP CONNECT. UDP, разделение TLS-записей, уход за Твигс, чат и системный перехват пока недоступны. DNS — системный. Прокси без пароля доступен всем приложениям этого устройства.</string>
+    <string name="channel">Состояние локального прокси</string>
+    <string name="notification">Локальный прокси работает. Нажмите, чтобы открыть приложение; «Остановить» отключает прокси.</string>
+</resources>

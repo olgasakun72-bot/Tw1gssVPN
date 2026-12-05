@@ -1,0 +1,88 @@
+name: Mobile previews
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s mobile/tests -v
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build Android debug APK
+        working-directory: mobile/android
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: cd mobile/android && gradle --no-daemon :app:connectedDebugAndroidTest && adb shell am start -n com.tw1gss.mobile/.MainActivity
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tw1gss-Android-debug-preview
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test native core on macOS
+        run: python -m unittest discover -s mobile/tests -v
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build iOS simulator preview
+        working-directory: mobile/ios
+        run: |
+          xcodegen generate
+          xcodebuild -project Tw1gssMobile.xcodeproj -scheme Tw1gssMobile -sdk iphonesimulator -configuration Debug -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO build
+      - name: Launch iOS simulator preview
+        working-directory: mobile/ios
+        run: |
+          device=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for os,devices in d["devices"].items() if "iOS" in os for x in devices if "iPhone" in x["name"] and x["isAvailable"]))')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" DerivedData/Build/Products/Debug-iphonesimulator/Tw1gssMobile.app
+          xcrun simctl launch "$device" com.tw1gss.mobile.preview
+          xcrun simctl shutdown "$device"
+      - name: Package simulator app
+        working-directory: mobile/ios
+        run: |
+          cd DerivedData/Build/Products/Debug-iphonesimulator
+          zip -qry "$GITHUB_WORKSPACE/Tw1gss-iOS-simulator-preview.zip" Tw1gssMobile.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tw1gss-iOS-simulator-preview
+          path: Tw1gss-iOS-simulator-preview.zip
+          if-no-files-found: error

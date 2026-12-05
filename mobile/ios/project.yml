@@ -1,0 +1,24 @@
+name: Tw1gssMobile
+options:
+  deploymentTarget:
+    iOS: '15.0'
+targets:
+  Tw1gssMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: Tw1gss
+      - path: ../shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tw1gss.mobile.preview
+        PRODUCT_NAME: Tw1gssMobile
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Tw1gss Preview
+        SWIFT_OBJC_BRIDGING_HEADER: Tw1gss/Bridging-Header.h
+        HEADER_SEARCH_PATHS: $(SRCROOT)/../shared
+        SWIFT_VERSION: '5.0'
+        TARGETED_DEVICE_FAMILY: '1,2'
+        CODE_SIGNING_ALLOWED: NO
+    scheme:
+      testTargets: []
