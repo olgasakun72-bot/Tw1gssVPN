@@ -14,6 +14,7 @@ import twigs_state
 import observer
 import privacy_text
 import local_assistant
+import i18n
 from pet_personality import Personality
 import json
 from twigs_panel import TwigsPanel
@@ -46,6 +47,17 @@ PROFILE_DESCRIPTIONS = {
 }
 
 
+class DisplayVar(tk.StringVar):
+    def __init__(self, translate, **kwargs):
+        self.translate = translate
+        if 'value' in kwargs:
+            kwargs['value'] = translate(kwargs['value'])
+        super().__init__(**kwargs)
+
+    def set(self, value):
+        super().set(self.translate(value))
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -64,6 +76,11 @@ class App(tk.Tk):
         self.results = queue.Queue()
         self.generation = 0
         self.twigs = twigs_state.load()
+        if sys.platform != 'win32':
+            self.twigs['observe'] = False  # observation has only a Windows implementation
+        values = load_settings()
+        self.language = values.get('language', 'ru')
+        self.catalog = i18n.load_catalog(self.language)
         self.twigs_window = None
         self.desktop_pet_window = None
         self.desktop_suppressed = False
@@ -89,21 +106,22 @@ class App(tk.Tk):
         self.page_generation = 0
         self.nav_buttons = {}
         self.pages = {}
-        values = load_settings()
         if values['preset'] not in PROFILES:
             values['preset'] = DEFAULTS['preset']
         self.port = tk.StringVar(value=values['port'])
         self.preset = tk.StringVar(value=values['preset'])
         self.url = tk.StringVar(value=values['url'])
+        current_label = next((label for label, code in i18n.LANGUAGES.items() if code == self.language), 'Русский')
+        self.language_choice = tk.StringVar(value=current_label)
         self.saved_settings = self.settings_values()
-        self.status = tk.StringVar(value='Прокси выключен')
-        self.status_hint = tk.StringVar(value='Запустите прокси, затем подключите к нему браузер.')
-        self.address = tk.StringVar(value='Нет активного адреса')
-        self.profile_display = tk.StringVar(value='Не запущен')
-        self.sidebar_status = tk.StringVar(value='ОСТАНОВЛЕН')
-        self.result = tk.StringVar(value='Запустите прокси, чтобы проверить HTTPS-сайт.')
-        self.settings_note = tk.StringVar(value='Изменения применятся при запуске прокси.')
-        self.profile_description = tk.StringVar(value=PROFILE_DESCRIPTIONS.get(self.preset.get(), ''))
+        self.status = DisplayVar(self.tr, value='Прокси выключен')
+        self.status_hint = DisplayVar(self.tr, value='Запустите прокси, затем подключите к нему браузер.')
+        self.address = DisplayVar(self.tr, value='Нет активного адреса')
+        self.profile_display = DisplayVar(self.tr, value='Не запущен')
+        self.sidebar_status = DisplayVar(self.tr, value='ОСТАНОВЛЕН')
+        self.result = DisplayVar(self.tr, value='Запустите прокси, чтобы проверить HTTPS-сайт.')
+        self.settings_note = DisplayVar(self.tr, value='Изменения применятся при запуске прокси.')
+        self.profile_description = DisplayVar(self.tr, value=PROFILE_DESCRIPTIONS.get(self.preset.get(), ''))
         self.asset_base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
         try:
             self.pet_image = tk.PhotoImage(file=str(self.asset_base / 'assets' / 'twigs.png')).subsample(2, 2)
@@ -128,6 +146,9 @@ class App(tk.Tk):
         else:
             self.after(400, self.show_terms)
 
+    def tr(self, text):
+        return i18n.translate(text, self.catalog)
+
     def configure_styles(self):
         style = ttk.Style(self)
         style.theme_use('clam')
@@ -151,7 +172,7 @@ class App(tk.Tk):
 
     def label(self, parent, text='', size=10, color=TEXT, bold=False, bg=None, **kwargs):
         max_wrap = kwargs.get('wraplength')
-        label = tk.Label(parent, text=text, font=(FONT, size, 'bold' if bold else 'normal'),
+        label = tk.Label(parent, text=self.tr(text), font=(FONT, size, 'bold' if bold else 'normal'),
                          fg=color, bg=bg or parent['bg'], anchor='w', justify='left', **kwargs)
         if max_wrap:
             def resize(event):
@@ -162,7 +183,7 @@ class App(tk.Tk):
 
     def button(self, parent, text, command, primary=False, **kwargs):
         bg, fg = (ACCENT, DARK) if primary else ('#30403e', TEXT)
-        widget = tk.Button(parent, text=text, command=command, font=(FONT, 10, 'bold'),
+        widget = tk.Button(parent, text=self.tr(text), command=command, font=(FONT, 10, 'bold'),
                            bg=bg, fg=fg, activebackground='#cee9ac' if primary else '#3d514e',
                            activeforeground=fg, disabledforeground='#789087',
                            relief='flat', borderwidth=0, padx=15, pady=9,
@@ -204,7 +225,7 @@ class App(tk.Tk):
         self.label(brand, 'LOCAL CONNECTION TOOL', 8, MUTED, True).pack(anchor='w', pady=(2, 0))
         self.label(sidebar, 'МЕНЮ', 8, DIM, True).pack(anchor='w', padx=24, pady=(0, 8))
         for key, name in [('overview', '01    Обзор'), ('settings', '02    Настройки'), ('help', '03    Подключение'), ('twigs', '04    Твигс')]:
-            button = tk.Button(sidebar, text=name, command=lambda k=key: self.open_twigs() if k == 'twigs' else self.show_page(k), anchor='w',
+            button = tk.Button(sidebar, text=self.tr(name), command=lambda k=key: self.open_twigs() if k == 'twigs' else self.show_page(k), anchor='w',
                                font=(FONT, 10, 'bold'), relief='flat', borderwidth=0,
                                padx=23, pady=12, cursor='hand2', highlightthickness=0)
             button.pack(fill='x', pady=1)
@@ -217,6 +238,8 @@ class App(tk.Tk):
         self.observation_label = self.label(foot, 'НАБЛЮДЕНИЕ ВКЛЮЧЕНО', 8, AMBER, True)
         if self.twigs['observe']:
             self.observation_label.pack(anchor='w', pady=(8, 0))
+        if self.language == 'en':
+            self.label(foot, 'English preview: privacy notices, pet and some messages remain in Russian.', 8, AMBER, wraplength=155).pack(anchor='w', pady=(6, 0))
         self.pet_footer = self.label(foot, size=9, color=MUTED, textvariable=self.pet_reaction, wraplength=155)
         if self.twigs['pet_enabled']:
             self.pet_footer.pack(anchor='w', pady=(10, 0))
@@ -257,7 +280,7 @@ class App(tk.Tk):
         top = tk.Frame(inner, bg=SURFACE)
         top.pack(fill='x')
         self.label(top, 'СОСТОЯНИЕ СОЕДИНЕНИЯ', 8, MUTED, True).pack(side='left')
-        self.label(top, 'SOCKS5  /  TCP', 8, DIM, True).pack(side='right')
+        self.label(top, 'SOCKS5  /  TCP + UDP', 8, DIM, True).pack(side='right')
         status_row = tk.Frame(inner, bg=SURFACE)
         status_row.pack(fill='x', pady=(12, 14))
         self.indicator = tk.Canvas(status_row, width=44, height=44, bg=SURFACE, highlightthickness=0)
@@ -341,6 +364,14 @@ class App(tk.Tk):
         self.label(bottom, size=9, color=MUTED, textvariable=self.settings_note, wraplength=410).pack(side='left', padx=13)
         self.label(page, 'Настройки хранятся только на этом устройстве.', 9, MUTED).pack(anchor='w', pady=(15, 0))
         self.button(page, 'Оформление, звуки и Твигс  →', self.open_preferences).pack(anchor='w', pady=(10, 0))
+        language_row = tk.Frame(page, bg=BG)
+        language_row.pack(anchor='w', pady=(8, 0))
+        self.label(language_row, 'Язык / Language:', 9, MUTED).pack(side='left', padx=(0, 8))
+        language_box = ttk.Combobox(language_row, textvariable=self.language_choice,
+                                    values=list(i18n.LANGUAGES), state='readonly', width=18)
+        language_box.pack(side='left')
+        language_box.bind('<<ComboboxSelected>>', self.settings_changed)
+        self.label(language_row, 'Сохраните и перезапустите / Save and restart', 8, MUTED).pack(side='left', padx=8)
 
     def build_help(self, page):
         self.heading(page, '03', 'Подключение', 'Прокси не изменяет системные настройки автоматически')
@@ -363,18 +394,19 @@ class App(tk.Tk):
         inner.pack(fill='x')
         self.label(inner, '02  /  BRAVE', 8, ACCENT, True).pack(anchor='w')
         self.label(inner, 'Отдельное тестовое окно', 14, TEXT, True).pack(anchor='w', pady=(6, 5))
-        self.label(inner, 'Скопируйте команду и вставьте её в Win + R. Откроется отдельный профиль без ваших закладок. Путь к Brave в команде стандартный и может отличаться.', 10, MUTED, wraplength=640).pack(anchor='w')
+        self.label(inner, ('Скопируйте команду и вставьте её в Win + R. Откроется отдельный профиль без ваших закладок. Путь к Brave в команде стандартный и может отличаться.' if sys.platform == 'win32' else 'Команда для Brave доступна только в Windows. Настройте SOCKS5 вручную в поддерживающем его приложении.'), 10, MUTED, wraplength=640).pack(anchor='w')
         self.brave_button = self.button(inner, 'Скопировать команду для Brave', self.copy_brave, state='disabled')
         self.brave_button.pack(anchor='w', pady=(12, 0))
         self.label(page, 'Для отключения верните настройки Firefox и остановите прокси. Отдельное окно Brave можно просто закрыть.', 9, MUTED, wraplength=690).pack(anchor='w', pady=(14, 0))
 
     def settings_values(self):
-        return {'port': self.port.get().strip(), 'preset': self.preset.get(), 'url': self.url.get().strip()}
+        return {'port': self.port.get().strip(), 'preset': self.preset.get(), 'url': self.url.get().strip(),
+                'language': i18n.LANGUAGES.get(self.language_choice.get(), 'ru')}
 
     def settings_changed(self, *args):
         self.profile_description.set(PROFILE_DESCRIPTIONS.get(self.preset.get(), ''))
         current = self.settings_values()
-        changed = any(current[key] != self.saved_settings[key] for key in ('port', 'preset'))
+        changed = any(current[key] != self.saved_settings[key] for key in ('port', 'preset', 'language'))
         self.settings_note.set('Есть несохранённые изменения.' if changed else 'Изменения применятся при запуске прокси.')
 
     def save_clicked(self):
@@ -409,18 +441,18 @@ class App(tk.Tk):
 
     def copy_address(self):
         if self.ready and self.copy_text(f'{HOST}:{self.active_port}'):
-            self.copy_address_button.config(text='Скопировано')
-            self.copy_help_button.config(text='Скопировано')
+            self.copy_address_button.config(text=self.tr('Скопировано'))
+            self.copy_help_button.config(text=self.tr('Скопировано'))
             self.after(2500, self.reset_copy_labels)
 
     def reset_copy_labels(self):
-        self.copy_address_button.config(text='Копировать')
-        self.copy_help_button.config(text='Копировать адрес')
-        self.brave_button.config(text='Скопировать команду для Brave')
+        self.copy_address_button.config(text=self.tr('Копировать'))
+        self.copy_help_button.config(text=self.tr('Копировать адрес'))
+        self.brave_button.config(text=self.tr('Скопировать команду для Brave'))
 
     def copy_brave(self):
         if self.ready and self.copy_text(brave_command(self.active_port)):
-            self.brave_button.config(text='Команда скопирована')
+            self.brave_button.config(text=self.tr('Команда скопирована'))
             self.after(2500, self.reset_copy_labels)
 
     def toggle_proxy(self):
@@ -445,7 +477,7 @@ class App(tk.Tk):
             messagebox.showerror('Не удалось запустить прокси', start_error_message(exc, values['port']), parent=self)
             return
         self.pending_proxy = proxy
-        self.primary_button.config(text='Запуск…', state='disabled')
+        self.primary_button.config(text=self.tr('Запуск…'), state='disabled')
         self.status.set('Запускаем прокси…')
         self.status_hint.set('Ожидаем запуска локального сервера.')
         self.lock_settings(True)
@@ -471,7 +503,7 @@ class App(tk.Tk):
             self.lock_settings(False)
             self.status.set('Прокси выключен')
             self.status_hint.set('Проверьте порт или попробуйте другой.')
-            self.primary_button.config(text='Запустить прокси')
+            self.primary_button.config(text=self.tr('Запустить прокси'))
             self.draw_indicator(False)
             self.play_sound('error')
             self.react_pet('proxy_error')
@@ -484,9 +516,11 @@ class App(tk.Tk):
         self.profile_display.set(values['preset'])
         self.generation += 1
         self.ready = True
-        self.primary_button.config(text='Остановить прокси')
-        for button in (self.copy_address_button, self.copy_help_button, self.brave_button):
+        self.primary_button.config(text=self.tr('Остановить прокси'))
+        for button in (self.copy_address_button, self.copy_help_button):
             button.config(state='normal')
+        if sys.platform == 'win32':
+            self.brave_button.config(state='normal')
         self.check_button.config(state='normal' if not self.checking else 'disabled')
         self.lock_settings(True)
         self.status.set('Прокси работает')
@@ -509,7 +543,7 @@ class App(tk.Tk):
             proxy.stop()
             self.play_sound('off')
             self.react_pet('proxy_off')
-        self.primary_button.config(text='Запустить прокси')
+        self.primary_button.config(text=self.tr('Запустить прокси'))
         for button in (self.copy_address_button, self.copy_help_button, self.brave_button, self.check_button):
             button.config(state='disabled')
         self.reset_copy_labels()
@@ -611,7 +645,7 @@ class App(tk.Tk):
             else:
                 button.pack_forget()
         if self.twigs_window and self.twigs_window.winfo_exists():
-            self.twigs_window.obs_status.set('Наблюдение включено' if self.twigs['observe'] else 'Наблюдение выключено')
+            self.twigs_window.obs_status.set('Наблюдение доступно только в Windows' if sys.platform != 'win32' else ('Наблюдение включено' if self.twigs['observe'] else 'Наблюдение выключено'))
         if self.twigs['observe']:
             self.observation_label.pack(anchor='w', pady=(8, 0))
         else:

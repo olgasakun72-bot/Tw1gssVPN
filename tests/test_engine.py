@@ -120,7 +120,7 @@ class EngineTests(unittest.TestCase):
             thread.join(timeout=3)
         self.assertFalse(thread.is_alive())
 
-    def test_unsupported_auth_and_udp(self):
+    def test_unsupported_auth_and_bind(self):
         proxy = ProxyServer(0)
         proxy.start()
         try:
@@ -130,7 +130,7 @@ class EngineTests(unittest.TestCase):
             with socket.create_connection(('127.0.0.1', proxy.port)) as client:
                 client.sendall(b'\x05\x01\x00')
                 self.assertEqual(client.recv(2), b'\x05\x00')
-                client.sendall(b'\x05\x03\x00\x01')
+                client.sendall(b'\x05\x02\x00\x01')
                 self.assertEqual(client.recv(10)[1], 7)
         finally:
             proxy.stop()

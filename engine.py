@@ -1,11 +1,10 @@
-"""Local SOCKS5 CONNECT proxy and experimental first-flight shaping.
-
-The proxy listens only on loopback and intentionally does not implement UDP.
-"""
+"""Local SOCKS5 TCP proxy and IPv4 UDP relay with experimental TCP/TLS shaping."""
 import asyncio
 import errno
 import socket
 import threading
+
+from udp_relay import UDPAssociation
 
 HOST = '127.0.0.1'
 PROFILES = {
@@ -222,11 +221,18 @@ class ProxyServer:
         task = asyncio.current_task()
         self.tasks.add(task)
         remote_writer = None
+        association = None
         try:
             if len(self.tasks) > MAX_CLIENTS:
                 return
             remote_reader, remote_writer = await asyncio.wait_for(
                 self._handshake(client_reader, client_writer), HANDSHAKE_TIMEOUT + CONNECT_TIMEOUT)
+            if isinstance(remote_writer, UDPAssociation):
+                association, remote_writer = remote_writer, None
+                # The association is valid only while its SOCKS TCP control channel is open.
+                while await client_reader.read(4096):
+                    pass
+                return
             if remote_writer is None:
                 return
             sock = remote_writer.get_extra_info('socket')
@@ -237,6 +243,8 @@ class ProxyServer:
         except (OSError, ValueError, UnicodeError, asyncio.IncompleteReadError, asyncio.TimeoutError):
             pass
         finally:
+            if association:
+                association.close()
             if remote_writer:
                 remote_writer.close()
             client_writer.close()
@@ -264,19 +272,39 @@ class ProxyServer:
             writer.write(reply(1))
             await writer.drain()
             return None, None
-        if head[1] != 1:
-            writer.write(reply(7))  # CONNECT only, no UDP ASSOCIATE/BIND
+        if head[1] not in (1, 3):
+            writer.write(reply(7))  # BIND is not supported
             await writer.drain()
             return None, None
         try:
             host = await asyncio.wait_for(read_address(reader, head[3]), HANDSHAKE_TIMEOUT)
             port = int.from_bytes(await asyncio.wait_for(reader.readexactly(2), HANDSHAKE_TIMEOUT), 'big')
-            if not port:
+            if head[1] == 1 and not port:
                 raise ValueError('Invalid port')
         except ValueError:
             writer.write(reply(8))
             await writer.drain()
             return None, None
+        if head[1] == 3:
+            peer = writer.get_extra_info('peername')
+            if not peer or host not in ('0.0.0.0', peer[0]):
+                writer.write(reply(2))
+                await writer.drain()
+                return None, None
+            try:
+                association = await UDPAssociation.create(peer[0], port)
+            except OSError as exc:
+                writer.write(reply(error_code(exc)))
+                await writer.drain()
+                return None, None
+            try:
+                bound = association.inbound.get_extra_info('sockname')
+                writer.write(b'\x05\x00\x00\x01' + socket.inet_aton(bound[0]) + bound[1].to_bytes(2, 'big'))
+                await writer.drain()
+            except BaseException:
+                association.close()
+                raise
+            return None, association
         try:
             remote_reader, remote_writer = await asyncio.wait_for(asyncio.open_connection(host, port), CONNECT_TIMEOUT)
         except (OSError, asyncio.TimeoutError) as exc:

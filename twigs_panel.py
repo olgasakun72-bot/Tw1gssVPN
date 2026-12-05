@@ -2,6 +2,7 @@
 import copy
 import json
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -333,8 +334,11 @@ class TwigsPanel(tk.Toplevel):
     def make_privacy(self):
         self.header(self.privacy_tab, 'Данные и разрешения', 'Снимки экрана и сообщения Telegram не читаются. Названия окон могут содержать личную информацию.')
         self.observe_var = tk.BooleanVar(value=self.app.twigs['observe'])
-        ttk.Checkbutton(self.privacy_tab, text='Наблюдать названия окон и список процессов', variable=self.observe_var, command=self.toggle_observation).pack(anchor='w')
-        self.obs_status = tk.StringVar(value='Наблюдение включено' if self.app.twigs['observe'] else 'Наблюдение выключено')
+        observe_box = ttk.Checkbutton(self.privacy_tab, text='Наблюдать названия окон и список процессов', variable=self.observe_var, command=self.toggle_observation)
+        observe_box.pack(anchor='w')
+        if sys.platform != 'win32':
+            observe_box.config(state='disabled')
+        self.obs_status = tk.StringVar(value=('Наблюдение доступно только в Windows' if sys.platform != 'win32' else ('Наблюдение включено' if self.app.twigs['observe'] else 'Наблюдение выключено')))
         ttk.Label(self.privacy_tab, textvariable=self.obs_status, wraplength=640).pack(anchor='w', pady=(4, 8))
         ttk.Label(self.privacy_tab, text='Windows может предоставлять текущий трек, альбом и позицию через системный медиа-сеанс. Не все приложения передают эти данные.', wraplength=640).pack(anchor='w')
         row = ttk.Frame(self.privacy_tab)
@@ -350,6 +354,9 @@ class TwigsPanel(tk.Toplevel):
         ttk.Button(row, text='Импортировать…', command=self.import_backup).pack(side='left', padx=8)
 
     def toggle_observation(self):
+        if sys.platform != 'win32':
+            self.observe_var.set(False)
+            return
         if self.observe_var.get() and not self.app.twigs['pet_enabled']:
             self.observe_var.set(False)
             messagebox.showinfo('Твигс выключен', 'Сначала включите питомца в настройках внешнего вида.', parent=self)

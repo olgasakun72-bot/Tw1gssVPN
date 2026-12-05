@@ -1,0 +1,116 @@
+name: Publish tested desktop preview
+
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Explicit opt-in: ordinary pushes do not publish releases.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[publish-preview]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: preview-windows
+          - os: ubuntu-latest
+            artifact: preview-linux
+          - os: macos-latest
+            artifact: preview-macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Windows dependencies
+        if: runner.os == 'Windows'
+        run: python -m pip install pyinstaller==6.12.0 "winrt-Windows.Media.Control==3.2.1" "winrt-Windows.Foundation==3.2.1" "winrt-Windows.Foundation.Collections==3.2.1" "winrt-Windows.Media==3.2.1" "winrt-Windows.Storage.Streams==3.2.1"
+      - name: Install Unix dependencies
+        if: runner.os != 'Windows'
+        run: python -m pip install pyinstaller==6.12.0
+      - name: Install Linux GUI environment
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth openbox
+      - name: Run Linux tests with GUI
+        if: runner.os == 'Linux'
+        run: xvfb-run -a sh -c 'openbox >/dev/null 2>&1 & python -m unittest discover -s tests -v'
+      - name: Run Windows and macOS tests
+        if: runner.os != 'Linux'
+        run: python -m unittest discover -s tests -v
+      - name: Build Windows
+        if: runner.os == 'Windows'
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --collect-submodules winrt --name Tw1gssDPI --icon assets/twigs.ico --add-data "assets/twigs.png;assets" --add-data "assets/twigs_frames;assets/twigs_frames" --add-data "assets/sounds;assets/sounds" --add-data "locales;locales" tw1gss.py
+          $process = Start-Process -FilePath "dist/Tw1gssDPI.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($process.HasExited) { throw "Packaged app exited with code $($process.ExitCode)" }
+          Stop-Process -Id $process.Id -Force
+          Compress-Archive -Path dist/Tw1gssDPI.exe,README.md -DestinationPath Tw1gssDPI-Windows-x64.zip
+      - name: Build Linux
+        if: runner.os == 'Linux'
+        run: |
+          pyinstaller --noconfirm --clean --onedir --windowed --name Tw1gssDPI --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
+          xvfb-run -a sh -c 'dist/Tw1gssDPI/Tw1gssDPI & pid=$!; sleep 8; kill -0 "$pid" && kill "$pid"'
+          tar -C dist -czf Tw1gssDPI-Linux-x86_64.tar.gz Tw1gssDPI
+      - name: Build macOS
+        if: runner.os == 'macOS'
+        run: |
+          pyinstaller --noconfirm --clean --onedir --windowed --name Tw1gssDPI --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
+          dist/Tw1gssDPI.app/Contents/MacOS/Tw1gssDPI &
+          pid=$!
+          sleep 8
+          kill -0 "$pid"
+          kill "$pid"
+          cd dist
+          zip -qry ../Tw1gssDPI-macOS-$(uname -m).zip Tw1gssDPI.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            Tw1gssDPI-Windows-x64.zip
+            Tw1gssDPI-Linux-x86_64.tar.gz
+            Tw1gssDPI-macOS-*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: preview-*
+          path: release-files
+          merge-multiple: true
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-files
+          test -f Tw1gssDPI-Windows-x64.zip
+          test -f Tw1gssDPI-Linux-x86_64.tar.gz
+          compgen -G 'Tw1gssDPI-macOS-*.zip' >/dev/null
+          sha256sum Tw1gssDPI-* > SHA256SUMS.txt
+          cat > RELEASE-NOTES.md <<'EOF'
+          Preliminary desktop builds, not a release for every platform.
+
+          - Windows x64, Linux x86_64 and macOS: see the architecture in the macOS filename. Builds are unsigned; macOS is not notarized.
+          - English interface is partial; privacy notices and other sections remain in Russian.
+          - Android, iOS and other platforms are not implemented. Windows-specific monitoring, media and sound are not available on Linux/macOS.
+          - Experimental SOCKS5 UDP ASSOCIATE supports IPv4 only, not IPv6 or SOCKS fragmentation. Apps must support SOCKS UDP. TCP/TLS shaping does not apply to UDP.
+          - No guarantee of bypassing restrictions or allowlists. This is not a VPN and does not hide your IP address.
+          EOF
+          tag="preview-${SOURCE_SHA:0:12}"
+          gh release create "$tag" --target "$SOURCE_SHA" --prerelease --title "Desktop preview ${SOURCE_SHA:0:12}" --notes-file RELEASE-NOTES.md Tw1gssDPI-* SHA256SUMS.txt
