@@ -8,6 +8,15 @@ DEFAULTS = {
     'preset': 'TCP: разделение',
     'url': 'https://example.com/',
     'language': 'ru',
+    # Whitelist ("белые списки") routing: all non-allowlisted traffic is sent
+    # through the selected relay, allowlisted hosts stay direct.
+    'whitelist_enabled': False,
+    'whitelist_hosts': '',
+    'blocked_hosts': '',
+    'server': '',
+    'chain': '',
+    # Optional HTTPS endpoint that returns the server catalog as JSON.
+    'catalog_url': '',
 }
 
 
@@ -28,6 +37,19 @@ def parse_port(value):
     return port
 
 
+MAX_LIST = 4000
+
+
+def _clean_list(value):
+    text = ' '.join(str(value or '').replace(',', ' ').replace(';', ' ').split())
+    return text[:MAX_LIST]
+
+
+def _clean_label(value):
+    text = ' '.join(str(value or '').split())
+    return text[:120]
+
+
 def load_settings(path=None):
     path = path or settings_path()
     settings = DEFAULTS.copy()
@@ -35,7 +57,10 @@ def load_settings(path=None):
         data = json.loads(path.read_text(encoding='utf-8'))
         if isinstance(data, dict):
             for key in settings:
-                if isinstance(data.get(key), str) and len(data[key]) <= 2048:
+                if key == 'whitelist_enabled':
+                    if isinstance(data.get(key), bool):
+                        settings[key] = data[key]
+                elif isinstance(data.get(key), str) and len(data[key]) <= 2048:
                     settings[key] = data[key]
     except (OSError, UnicodeError, ValueError):
         pass
@@ -48,6 +73,12 @@ def save_settings(values, path=None):
     path = path or settings_path()
     data = {key: str(values.get(key, default)) for key, default in DEFAULTS.items()}
     data['port'] = str(parse_port(data['port']))
+    data['whitelist_enabled'] = bool(values.get('whitelist_enabled', DEFAULTS['whitelist_enabled']))
+    data['whitelist_hosts'] = _clean_list(data['whitelist_hosts'])
+    data['blocked_hosts'] = _clean_list(data['blocked_hosts'])
+    data['server'] = _clean_label(data['server'])
+    data['chain'] = _clean_list(data['chain'])
+    data['catalog_url'] = str(data['catalog_url']).strip()[:300]
     if data['language'] not in ('ru', 'en'):
         raise ValueError('Unknown interface language')
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -50,29 +50,57 @@ jobs:
       - name: Run Windows and macOS tests
         if: runner.os != 'Linux'
         run: python -m unittest discover -s tests -v
-      - name: Build Windows
+      - name: Build Windows (optimised, stripped)
         if: runner.os == 'Windows'
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --collect-submodules winrt --name Tw1gssDPI --icon assets/twigs.ico --add-data "assets/twigs.png;assets" --add-data "assets/twigs_frames;assets/twigs_frames" --add-data "assets/sounds;assets/sounds" --add-data "locales;locales" tw1gss.py
+          # Small binary: no UPX, no debug info, unused modules excluded, icon and
+          # only the assets that the UI actually loads.
+          pyinstaller --noconfirm --clean --onefile --windowed --noupx `
+            --optimize 2 --exclude-module tkinter.test --exclude-module unittest `
+            --exclude-module pydoc --exclude-module doctest --exclude-module test `
+            --collect-submodules winrt --name Tw1gssDPI --icon assets/twigs.ico `
+            --add-data "VERSION;." --add-data "assets/twigs.png;assets" `
+            --add-data "assets/twigs_frames;assets/twigs_frames" `
+            --add-data "assets/sounds;assets/sounds" --add-data "locales;locales" tw1gss.py
           $process = Start-Process -FilePath "dist/Tw1gssDPI.exe" -PassThru
           Start-Sleep -Seconds 8
           if ($process.HasExited) { throw "Packaged app exited with code $($process.ExitCode)" }
           Stop-Process -Id $process.Id -Force
           New-Item -ItemType Directory -Force -Path release-package/assets | Out-Null
-          Copy-Item dist/Tw1gssDPI.exe,README.md release-package/
+          Copy-Item dist/Tw1gssDPI.exe,README.md,VERSION release-package/
           Copy-Item -Recurse docs release-package/docs
           Copy-Item assets/logo.png release-package/assets/
           Compress-Archive -Path release-package/* -DestinationPath Tw1gssDPI-Windows-x64.zip
+          $size = [math]::Round((Get-Item dist/Tw1gssDPI.exe).Length / 1MB, 2)
+          Write-Host "Tw1gssDPI.exe is $size MB"
+      - name: Build PC Setup (Inno Setup)
+        if: runner.os == 'Windows'
+        run: |
+          choco install innosetup -y --no-progress
+          pyinstaller --noconfirm --clean --onefile --windowed --noupx `
+            --optimize 2 --exclude-module unittest --exclude-module pydoc `
+            --hidden-import tw1gss_setup `
+            --name Tw1gssSetup --add-data "VERSION;." --add-data "README.md;." `
+            --add-data "docs;docs" --add-data "assets/logo.png;assets" tw1gss_setup.py
+          powershell -File installer/build-setup.ps1 -AppFile dist/Tw1gssDPI.exe
+          $setup = Get-ChildItem "dist/Tw1gss-Setup-*.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Installer was not produced" }
+          New-Item -ItemType Directory -Force -Path setup-package | Out-Null
+          Copy-Item $setup.FullName,dist/Tw1gssSetup.exe,README.md,VERSION setup-package/
+          Copy-Item -Recurse docs setup-package/docs
+          Set-Content -Path setup-package/Установка.txt -Encoding UTF8 -Value (Get-Content installer/Установка.txt -Raw)
+          Compress-Archive -Path setup-package/* -DestinationPath Tw1gss-Setup-Windows-x64.zip
       - name: Build Linux
         if: runner.os == 'Linux'
         run: |
-          pyinstaller --noconfirm --clean --onedir --windowed --name Tw1gssDPI --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
+          pyinstaller --noconfirm --clean --onedir --windowed --noupx --optimize 2 --exclude-module unittest --name Tw1gssDPI --add-data 'VERSION:.' --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
           xvfb-run -a sh -c 'dist/Tw1gssDPI/Tw1gssDPI & pid=$!; sleep 8; kill -0 "$pid" && kill "$pid"'
+          cp VERSION dist/Tw1gssDPI/VERSION
           tar -C dist -czf Tw1gssDPI-Linux-x86_64.tar.gz Tw1gssDPI
       - name: Build macOS
         if: runner.os == 'macOS'
         run: |
-          pyinstaller --noconfirm --clean --onedir --windowed --name Tw1gssDPI --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
+          pyinstaller --noconfirm --clean --onedir --windowed --noupx --optimize 2 --exclude-module unittest --name Tw1gssDPI --add-data 'VERSION:.' --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
           dist/Tw1gssDPI.app/Contents/MacOS/Tw1gssDPI &
           pid=$!
           sleep 8
@@ -84,9 +112,16 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: |
-            Tw1gssDPI-Windows-x64.zip
-            Tw1gssDPI-Linux-x86_64.tar.gz
-            Tw1gssDPI-macOS-*.zip
+            Tw1gssDPI-*.zip
+            Tw1gssDPI-*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: Tw1gss-Setup-Windows
+          path: |
+            Tw1gss-Setup-Windows-x64.zip
+            dist/Tw1gss-Setup-*.exe
           if-no-files-found: error
 
   publish:
@@ -101,6 +136,10 @@ jobs:
           pattern: preview-*
           path: release-files
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: Tw1gss-Setup-Windows
+          path: release-files
       - name: Publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,9 +150,11 @@ jobs:
           set -euo pipefail
           cd release-files
           test -f Tw1gssDPI-Windows-x64.zip
+          test -f Tw1gss-Setup-Windows-x64.zip
           test -f Tw1gssDPI-Linux-x86_64.tar.gz
           compgen -G 'Tw1gssDPI-macOS-*.zip' >/dev/null
-          sha256sum Tw1gssDPI-* > SHA256SUMS.txt
+          compgen -G 'Tw1gss-Setup-*.exe' >/dev/null
+          sha256sum Tw1gss* > SHA256SUMS.txt
           cat > RELEASE-NOTES.md <<'EOF'
           Preliminary desktop builds, not a release for every platform.
 
@@ -124,4 +165,4 @@ jobs:
           - No guarantee of bypassing restrictions or allowlists. This is not a VPN and does not hide your IP address.
           EOF
           tag="preview-${SOURCE_SHA:0:12}"
-          gh release create "$tag" --target "$SOURCE_SHA" --prerelease --title "Desktop preview ${SOURCE_SHA:0:12}" --notes-file RELEASE-NOTES.md Tw1gssDPI-* SHA256SUMS.txt
+          gh release create "$tag" --target "$SOURCE_SHA" --prerelease --title "Desktop preview ${SOURCE_SHA:0:12}" --notes-file RELEASE-NOTES.md Tw1gss* SHA256SUMS.txt

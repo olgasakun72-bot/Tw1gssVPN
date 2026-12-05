@@ -10,6 +10,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
+import integrity
 import twigs_state
 import observer
 import privacy_text
@@ -20,10 +21,13 @@ import json
 from twigs_panel import TwigsPanel
 from desktop_pet import DesktopPet
 
+import servers as server_catalog
+import updater
 from engine import HOST, PROFILES, ProxyServer
 from proxy_check import check_https
 from settings import DEFAULTS, load_settings, parse_port, save_settings
 from ui_helpers import brave_command, check_error_message, start_error_message
+from whitelist import DIRECT, RELAY, RuleError, WhitelistPolicy, parse_rules
 
 # A quiet, utility-first palette; status is conveyed in words as well as colour.
 BG = '#11181a'
@@ -60,6 +64,8 @@ class DisplayVar(tk.StringVar):
 
 class App(tk.Tk):
     def __init__(self):
+        # Packaged builds must not leave readable bytecode or tracebacks behind.
+        integrity.prefer_packaged_python()
         super().__init__()
         self.title('Tw1gss')
         self.geometry('1080x740')
@@ -111,6 +117,22 @@ class App(tk.Tk):
         self.port = tk.StringVar(value=values['port'])
         self.preset = tk.StringVar(value=values['preset'])
         self.url = tk.StringVar(value=values['url'])
+        self.whitelist_enabled = tk.BooleanVar(value=bool(values.get('whitelist_enabled')))
+        self.whitelist_hosts = tk.StringVar(value=values.get('whitelist_hosts', ''))
+        self.blocked_hosts = tk.StringVar(value=values.get('blocked_hosts', ''))
+        self.catalog_url = tk.StringVar(value=values.get('catalog_url', ''))
+        self.server_choice = tk.StringVar(value=values.get('server', ''))
+        self.chain_choice = tk.StringVar(value=values.get('chain', ''))
+        # Only the local catalog is read at startup; no network access is made
+        # until the user or the update check asks for it.
+        self.server_list = server_catalog.load_local()
+        self.server_secrets = {}
+        self.server_map = {'Не выбран': ''}
+        self.catalog_status = DisplayVar(self.tr, value='Каталог: локальные серверы')
+        self.update_status = DisplayVar(self.tr, value='Обновления: проверяем…')
+        self.settings_checked = False
+        self.latest_release = None
+        self.catalog_busy = False
         current_label = next((label for label, code in i18n.LANGUAGES.items() if code == self.language), 'Русский')
         self.language_choice = tk.StringVar(value=current_label)
         self.saved_settings = self.settings_values()
@@ -138,6 +160,7 @@ class App(tk.Tk):
         self.after(200, self.poll)
         self.after(60000, self.pet_tick)
         self.after(2000, self.poll_observation)
+        self.after(8000, self.check_updates)
         self.update_twigs_visibility()
         self.after(50, lambda: self.set_theme(self.twigs['theme'], persist=False))
         if self.twigs['splash']:
@@ -337,9 +360,32 @@ class App(tk.Tk):
         size = 8 + (3 * (1 + math.sin(self.animation_phase * math.pi / 12)) if running and self.twigs['motion'] else 0)
         self.indicator.create_oval(22-size, 22-size, 22+size, 22+size, fill=color, outline='')
 
+    def scroll_page(self, page):
+        """A page that scrolls vertically; needed for the longer settings form."""
+        canvas = tk.Canvas(page, bg=BG, highlightthickness=0, bd=0)
+        bar = ttk.Scrollbar(page, orient='vertical', command=canvas.yview)
+        body = tk.Frame(canvas, bg=BG)
+        window = canvas.create_window((0, 0), window=body, anchor='nw')
+        canvas.configure(yscrollcommand=bar.set)
+        bar.pack(side='right', fill='y')
+        canvas.pack(side='left', fill='both', expand=True)
+        def resize(event):
+            canvas.itemconfigure(window, width=event.width)
+        def bounds(event):
+            canvas.configure(scrollregion=canvas.bbox('all'))
+        body.bind('<Configure>', bounds)
+        canvas.bind('<Configure>', resize)
+        def wheel(event):
+            canvas.yview_scroll(-1 if event.delta > 0 else 1, 'units')
+        canvas.bind_all('<MouseWheel>', wheel, add='+')
+        canvas.bind_all('<Button-4>', lambda e: canvas.yview_scroll(-1, 'units'), add='+')
+        canvas.bind_all('<Button-5>', lambda e: canvas.yview_scroll(1, 'units'), add='+')
+        return body
+
     def build_settings(self, page):
-        self.heading(page, '02', 'Настройки', 'Стратегия и порт применяются при следующем запуске')
-        card = self.panel(page)
+        body = self.scroll_page(page)
+        self.heading(body, '02', 'Настройки', 'Стратегия, серверы и порт применяются при следующем запуске')
+        card = self.panel(body)
         card.pack(fill='x')
         inner = tk.Frame(card, bg=SURFACE, padx=22, pady=18)
         inner.pack(fill='x')
@@ -356,22 +402,214 @@ class App(tk.Tk):
         self.port_entry = self.entry(row, self.port, width=12)
         self.port_entry.pack(side='left', ipady=8)
         self.label(row, 'Адрес: 127.0.0.1   ·   По умолчанию: 1080', 9, MUTED).pack(side='left', padx=14)
-        self.label(inner, 'Если порт занят, выберите другой и укажите его также в браузере.', 9, MUTED).pack(anchor='w', pady=(8, 17))
+        self.label(inner, 'Если порт занят, выберите другой и укажите его также в браузере.', 9, MUTED).pack(anchor='w', pady=(8, 0))
+        self.build_whitelist_section(inner)
         bottom = tk.Frame(inner, bg=SURFACE)
-        bottom.pack(fill='x')
+        bottom.pack(fill='x', pady=(18, 0))
         self.save_button = self.button(bottom, 'Сохранить', self.save_clicked, primary=True)
         self.save_button.pack(side='left')
         self.label(bottom, size=9, color=MUTED, textvariable=self.settings_note, wraplength=410).pack(side='left', padx=13)
-        self.label(page, 'Настройки хранятся только на этом устройстве.', 9, MUTED).pack(anchor='w', pady=(15, 0))
-        self.button(page, 'Оформление, звуки и Твигс  →', self.open_preferences).pack(anchor='w', pady=(10, 0))
-        language_row = tk.Frame(page, bg=BG)
-        language_row.pack(anchor='w', pady=(8, 0))
+        self.label(body, 'Настройки и каталог хранятся только на этом устройстве. Пароли серверов в файл не записываются.', 9, MUTED, wraplength=700).pack(anchor='w', pady=(15, 0))
+        self.button(body, 'Оформление, звуки и Твигс  →', self.open_preferences).pack(anchor='w', pady=(10, 0))
+        language_row = tk.Frame(body, bg=BG)
+        language_row.pack(anchor='w', pady=(8, 4))
         self.label(language_row, 'Язык / Language:', 9, MUTED).pack(side='left', padx=(0, 8))
         language_box = ttk.Combobox(language_row, textvariable=self.language_choice,
                                     values=list(i18n.LANGUAGES), state='readonly', width=18)
         language_box.pack(side='left')
         language_box.bind('<<ComboboxSelected>>', self.settings_changed)
         self.label(language_row, 'Сохраните и перезапустите / Save and restart', 8, MUTED).pack(side='left', padx=8)
+        self.label(body, size=9, color=DIM, textvariable=self.update_status,
+                   wraplength=700).pack(anchor='w', pady=(6, 10))
+        self.server_choice.set(self.label_for_key(self.saved_settings.get('server')))
+        self.chain_choice.set(self.label_for_key(self.saved_settings.get('chain')))
+        if self.saved_settings.get('catalog_url') and not self.settings_checked:
+            self.settings_checked = True
+            self.after(1200, self.refresh_catalog)
+
+    def build_whitelist_section(self, inner):
+        tk.Frame(inner, height=1, bg=BORDER).pack(fill='x', pady=17)
+        self.label(inner, '03  /  ОБХОД БЕЛЫХ СПИСКОВ', 8, ACCENT, True).pack(anchor='w')
+        self.label(inner, 'Визитные серверы в других странах', 13, TEXT, True).pack(anchor='w', pady=(7, 3))
+        self.label(inner, ('Включите, чтобы сайты из списка шли напрямую, а остальной трафик — через выбранный '
+                           'сервер другой страны. Адреса сайтов (DNS) разрешает сервер, а не провайдер.'),
+                   9, MUTED, wraplength=640).pack(anchor='w', pady=(0, 9))
+        self.whitelist_check = ttk.Checkbutton(inner, text=self.tr('Обход белых списков включён'),
+                                               variable=self.whitelist_enabled,
+                                               command=self.settings_changed)
+        self.whitelist_check.pack(anchor='w')
+        rules_row = tk.Frame(inner, bg=SURFACE)
+        rules_row.pack(fill='x', pady=(11, 0))
+        left = tk.Frame(rules_row, bg=SURFACE)
+        left.pack(side='left', fill='x', expand=True)
+        self.label(left, 'Белый список (напрямую)', 9, MUTED, True).pack(anchor='w')
+        self.whitelist_entry = self.entry(left, self.whitelist_hosts)
+        self.whitelist_entry.pack(fill='x', ipady=7, pady=(4, 0))
+        right = tk.Frame(rules_row, bg=SURFACE)
+        right.pack(side='left', fill='x', expand=True, padx=(12, 0))
+        self.label(right, 'Блокировать', 9, MUTED, True).pack(anchor='w')
+        self.blocked_entry = self.entry(right, self.blocked_hosts)
+        self.blocked_entry.pack(fill='x', ipady=7, pady=(4, 0))
+        self.whitelist_entry.bind('<KeyRelease>', self.settings_changed)
+        self.blocked_entry.bind('<KeyRelease>', self.settings_changed)
+        self.label(inner, 'Пример: example.ru *.gosuslugi.ru 10.0.0.0/8  ·  через запятую или пробел', 9, DIM).pack(anchor='w', pady=(6, 0))
+
+        tk.Frame(inner, height=1, bg=BORDER).pack(fill='x', pady=15)
+        self.label(inner, '04  /  СЕРВЕРЫ', 8, ACCENT, True).pack(anchor='w')
+        self.label(inner, 'Откуда берётся каталог серверов (HTTPS, JSON)', 13, TEXT, True).pack(anchor='w', pady=(7, 5))
+        catalog_row = tk.Frame(inner, bg=SURFACE)
+        catalog_row.pack(fill='x')
+        self.catalog_entry = self.entry(catalog_row, self.catalog_url)
+        self.catalog_entry.pack(side='left', fill='x', expand=True, ipady=7)
+        self.catalog_entry.bind('<KeyRelease>', self.settings_changed)
+        self.refresh_button = self.button(catalog_row, 'Обновить каталог', self.refresh_catalog)
+        self.refresh_button.pack(side='left', padx=(8, 0))
+        self.label(inner, size=9, color=MUTED, textvariable=self.catalog_status, wraplength=640).pack(anchor='w', pady=(8, 6))
+
+        pick_row = tk.Frame(inner, bg=SURFACE)
+        pick_row.pack(fill='x')
+        left = tk.Frame(pick_row, bg=SURFACE)
+        left.pack(side='left', fill='x', expand=True)
+        self.label(left, 'Сервер (страна)', 9, MUTED, True).pack(anchor='w')
+        self.server_box = ttk.Combobox(left, textvariable=self.server_choice,
+                                       values=self.server_labels(), state='readonly', style='DPI.TCombobox')
+        self.server_box.pack(fill='x', ipady=3, pady=(4, 0))
+        right = tk.Frame(pick_row, bg=SURFACE)
+        right.pack(side='left', fill='x', expand=True, padx=(12, 0))
+        self.label(right, 'Дополнительный сервер в цепочке (необязательно)', 9, MUTED, True).pack(anchor='w')
+        self.chain_box = ttk.Combobox(right, textvariable=self.chain_choice,
+                                      values=self.server_labels(), state='readonly', style='DPI.TCombobox')
+        self.chain_box.pack(fill='x', ipady=3, pady=(4, 0))
+        buttons = tk.Frame(inner, bg=SURFACE)
+        buttons.pack(anchor='w', pady=(10, 0))
+        self.button(buttons, 'Добавить свой сервер', self.add_server_dialog).pack(side='left')
+        self.add_catalog_button = self.button(buttons, 'Скачать каталог', self.refresh_catalog)
+        self.add_catalog_button.pack(side='left', padx=8)
+        self.label(inner, ('Каталог — любой HTTPS-адрес, который возвращает JSON-массив серверов, '
+                           'например таблица Supabase (PostgREST). Свой сервер сохраняется в servers.json.'),
+                   9, DIM, wraplength=640).pack(anchor='w', pady=(8, 0))
+
+    def server_labels(self):
+        labels = ['Не выбран']
+        self.server_map = {'Не выбран': ''}
+        for server in self.server_list:
+            label = server.label()
+            if label in self.server_map:
+                label = f'{label} ({server.key})'
+            self.server_map[label] = server.key
+            labels.append(label)
+        return labels
+
+    def label_for_key(self, key):
+        """Display label for a stored ``host:port`` key ('' when unknown)."""
+        if not key:
+            return 'Не выбран'
+        if not hasattr(self, 'server_map'):
+            self.server_labels()
+        return next((label for label, value in self.server_map.items() if value == key), 'Не выбран')
+
+    def refresh_server_boxes(self):
+        labels = self.server_labels()
+        if hasattr(self, 'server_box'):
+            self.server_box.config(values=labels)
+            self.chain_box.config(values=labels)
+        for variable in (self.server_choice, self.chain_choice):
+            current = variable.get()
+            if current not in labels:
+                variable.set(self.label_for_key(current) if current else 'Не выбран')
+
+    def selected_server(self, variable):
+        value = self.server_map.get(variable.get(), variable.get().strip())
+        return server_catalog.find(self.server_list, value) if value else None
+
+    def check_updates(self):
+        """Ask GitHub for a newer release; optional, never blocks the UI."""
+        def work():
+            try:
+                release = updater.check_for_update(updater.current_version())
+                message = ('Обновления: у вас последняя версия.' if release is None else
+                           f'Обновления: доступна версия {release["version"]} — '
+                           f'скачайте файл для своей системы на странице выпуска.')
+            except updater.UpdateError:
+                message = 'Обновления: проверить не удалось (нет доступа к GitHub).'
+            self.results.put(('update', (release, message)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def finish_update_check(self, release, message):
+        self.latest_release = release
+        self.update_status.set(message)
+
+    def refresh_catalog(self):
+        if self.catalog_busy:
+            return
+        url = self.catalog_url.get().strip()
+        self.catalog_status.set('Обновляем каталог…')
+        self.catalog_busy = True
+        def work():
+            try:
+                if url:
+                    found = server_catalog.fetch(url)
+                    merged = {s.key: s for s in self.server_list}
+                    merged.update({s.key: s for s in found})
+                    server_catalog.save_local(list(merged.values()))
+                    result = (list(merged.values()), f'Каталог: {len(found)} серверов с сервера, {len(merged)} всего')
+                else:
+                    result = (server_catalog.load_local(), 'Каталог: локальные серверы (адрес не задан)')
+            except (OSError, ValueError, RuleError) as exc:
+                result = (None, 'Не удалось обновить: ' + str(exc))
+            self.results.put(('catalog', result))
+        threading.Thread(target=work, daemon=True).start()
+
+    def finish_catalog(self, servers, message):
+        self.catalog_busy = False
+        if servers is not None:
+            self.server_list = servers
+            self.refresh_server_boxes()
+        self.catalog_status.set(message)
+
+    def add_server_dialog(self):
+        dialog = tk.Toplevel(self)
+        dialog.title(self.tr('Свой сервер'))
+        dialog.configure(bg=BG)
+        dialog.geometry('430x360')
+        dialog.transient(self)
+        fields = {}
+        rows = [('name', 'Название', 'Мой VPS'), ('country', 'Страна', 'DE'),
+                ('city', 'Город', 'Frankfurt'), ('host', 'Адрес или IP', ''),
+                ('port', 'Порт SOCKS5', '1080'), ('username', 'Логин (если есть)', ''),
+                ('password', 'Пароль (если есть)', '')]
+        for index, (key, title, hint) in enumerate(rows):
+            frame = tk.Frame(dialog, bg=BG)
+            frame.pack(fill='x', padx=18, pady=(14 if index == 0 else 6, 0))
+            tk.Label(frame, text=self.tr(title), font=(FONT, 9), fg=MUTED, bg=BG).pack(anchor='w')
+            variable = tk.StringVar(value=hint if key != 'password' else '')
+            entry = self.entry(frame, variable, show='' if key != 'password' else '•')
+            entry.pack(fill='x', ipady=5, pady=(3, 0))
+            fields[key] = variable
+        note = tk.Label(dialog, text=self.tr('Пароль хранится только в памяти этой сессии.'), fg=DIM, bg=BG, font=(FONT, 8))
+        note.pack(anchor='w', padx=18, pady=(10, 0))
+        def save():
+            try:
+                server = server_catalog.Server({key: variable.get() for key, variable in fields.items()})
+                server.to_upstream()
+            except (ValueError, RuleError) as exc:
+                messagebox.showerror('Проверьте данные', str(exc), parent=dialog)
+                return
+            self.server_list = [s for s in self.server_list if s.key != server.key] + [server]
+            try:
+                server_catalog.save_local([s.to_dict() for s in self.server_list])
+            except OSError as exc:
+                messagebox.showerror('Не удалось сохранить каталог', str(exc), parent=dialog)
+                return
+            self.server_secrets = getattr(self, 'server_secrets', {})
+            self.server_secrets[server.key] = (server.username, server.password)
+            self.refresh_server_boxes()
+            self.server_choice.set(self.label_for_key(server.key))
+            self.catalog_status.set(f'Добавлен сервер {server.label()}')
+            self.settings_changed()
+            dialog.destroy()
+        self.button(dialog, 'Сохранить сервер', save, primary=True).pack(anchor='w', padx=18, pady=14)
+
 
     def build_help(self, page):
         self.heading(page, '03', 'Подключение', 'Прокси не изменяет системные настройки автоматически')
@@ -401,12 +639,20 @@ class App(tk.Tk):
 
     def settings_values(self):
         return {'port': self.port.get().strip(), 'preset': self.preset.get(), 'url': self.url.get().strip(),
-                'language': i18n.LANGUAGES.get(self.language_choice.get(), 'ru')}
+                'language': i18n.LANGUAGES.get(self.language_choice.get(), 'ru'),
+                'whitelist_enabled': bool(self.whitelist_enabled.get()),
+                'whitelist_hosts': self.whitelist_hosts.get().strip(),
+                'blocked_hosts': self.blocked_hosts.get().strip(),
+                'catalog_url': self.catalog_url.get().strip(),
+                'server': getattr(self, 'server_map', {}).get(self.server_choice.get(), ''),
+                'chain': getattr(self, 'server_map', {}).get(self.chain_choice.get(), '')}
 
     def settings_changed(self, *args):
         self.profile_description.set(PROFILE_DESCRIPTIONS.get(self.preset.get(), ''))
         current = self.settings_values()
-        changed = any(current[key] != self.saved_settings[key] for key in ('port', 'preset', 'language'))
+        changed = any(current[key] != self.saved_settings[key] for key in
+                      ('port', 'preset', 'language', 'whitelist_enabled', 'whitelist_hosts',
+                       'blocked_hosts', 'catalog_url', 'server', 'chain'))
         self.settings_note.set('Есть несохранённые изменения.' if changed else 'Изменения применятся при запуске прокси.')
 
     def save_clicked(self):
@@ -424,9 +670,12 @@ class App(tk.Tk):
 
     def lock_settings(self, locked):
         state = 'disabled' if locked else 'normal'
-        for widget in (self.port_entry, self.save_button):
+        for widget in (self.port_entry, self.save_button, self.whitelist_entry, self.blocked_entry,
+                       self.catalog_entry, self.refresh_button, self.add_catalog_button):
             widget.config(state=state)
-        self.preset_box.config(state='disabled' if locked else 'readonly')
+        self.whitelist_check.config(state='disabled' if locked else 'normal')
+        for box in (self.preset_box, self.server_box, self.chain_box):
+            box.config(state='disabled' if locked else 'readonly')
         self.settings_note.set('Остановите прокси, чтобы изменить настройки.' if locked else 'Изменения применятся при запуске прокси.')
 
     def copy_text(self, text):
@@ -461,6 +710,34 @@ class App(tk.Tk):
         else:
             self.start_proxy()
 
+    def profile_text(self, preset):
+        server = self.selected_server(self.server_choice)
+        if server is None:
+            return preset
+        country = server.country or server.city or server.name
+        return f'{preset} · через {country}'
+
+    def build_policy_and_chain(self, values):
+        """Validate the whitelist UI and return (policy, upstream chain)."""
+        upstreams = []
+        for variable, key in ((self.server_choice, values.get('server')), (self.chain_choice, values.get('chain'))):
+            server = self.selected_server(variable)
+            if server is None and key:
+                raise ValueError('Выберите сервер из каталога или добавьте его.')
+            if server is None:
+                continue
+            secrets = self.server_secrets.get(server.key)
+            if secrets:
+                server = server_catalog.Server({**server.to_dict(), 'username': secrets[0], 'password': secrets[1]})
+            if server.key in {s.key for s in upstreams}:
+                continue
+            upstreams.append(server)
+        policy = WhitelistPolicy.from_settings(values)
+        if policy.default == RELAY and not upstreams:
+            raise ValueError('Включён обход белых списков, но сервер не выбран. Добавьте сервер в настройках.')
+        chain = [server.to_upstream() for server in upstreams]
+        return policy, chain
+
     def start_proxy(self):
         if self.proxy is not None or self.pending_proxy is not None:
             return
@@ -469,10 +746,11 @@ class App(tk.Tk):
             port = parse_port(values['port'])
             if values['preset'] not in PROFILES:
                 raise ValueError('Выберите стратегию в настройках.')
+            policy, chain = self.build_policy_and_chain(values)
             save_settings(values)
             self.saved_settings = values
-            proxy = ProxyServer(port, values['preset'])
-        except (ValueError, OSError, TimeoutError, RuntimeError) as exc:
+            proxy = ProxyServer(port, values['preset'], policy=policy, chain=chain)
+        except (ValueError, OSError, TimeoutError, RuntimeError, RuleError) as exc:
             self.play_sound('error')
             messagebox.showerror('Не удалось запустить прокси', start_error_message(exc, values['port']), parent=self)
             return
@@ -513,7 +791,6 @@ class App(tk.Tk):
         self.active_port = port
         self.active_preset = values['preset']
         self.address.set(f'{HOST}:{port}')
-        self.profile_display.set(values['preset'])
         self.generation += 1
         self.ready = True
         self.primary_button.config(text=self.tr('Остановить прокси'))
@@ -524,6 +801,7 @@ class App(tk.Tk):
         self.check_button.config(state='normal' if not self.checking else 'disabled')
         self.lock_settings(True)
         self.status.set('Прокси работает')
+        self.profile_display.set(self.profile_text(values['preset']))
         self.sidebar_status.set('ПРОКСИ ЗАПУЩЕН')
         self.status_hint.set('Подключите браузер к активному адресу ниже.')
         self.status_label.config(fg=ACCENT)
@@ -580,7 +858,14 @@ class App(tk.Tk):
             self.status_label.config(fg=AMBER)
         try:
             while True:
-                generation, success, result = self.results.get_nowait()
+                item = self.results.get_nowait()
+                if item[0] == 'catalog':
+                    self.finish_catalog(*item[1])
+                    continue
+                if item[0] == 'update':
+                    self.finish_update_check(*item[1])
+                    continue
+                generation, success, result = item
                 self.checking = False
                 if generation == self.generation:
                     self.result.set(result)

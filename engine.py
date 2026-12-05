@@ -1,10 +1,22 @@
-"""Local SOCKS5 TCP proxy and IPv4 UDP relay with experimental TCP/TLS shaping."""
+"""Local SOCKS5 TCP proxy with whitelist routing and experimental TCP/TLS shaping.
+
+A destination is handled in one of three ways:
+
+* ``direct`` — an ordinary connection, as before;
+* ``relay``  — the connection is opened through a remote SOCKS5 relay server
+  (``whitelist.Upstream``), which is what makes servers in other countries work;
+* ``block``  — the request is refused locally.
+
+The shaping strategies (TCP/TLS splitting) apply to the first client bytes in
+every mode, so a relayed server behaves the same as a direct one.
+"""
 import asyncio
 import errno
 import socket
 import threading
 
 from udp_relay import UDPAssociation
+from whitelist import BLOCK, DIRECT, RELAY, WhitelistPolicy
 
 HOST = '127.0.0.1'
 PROFILES = {
@@ -15,6 +27,7 @@ PROFILES = {
 }
 HANDSHAKE_TIMEOUT = 10
 CONNECT_TIMEOUT = 15
+CHAIN_TIMEOUT = 20
 TLS_BUFFER_TIMEOUT = 2
 MAX_TLS_RECORD = 18432
 MAX_CLIENTS = 128
@@ -123,6 +136,9 @@ def reply(code):
 
 
 def error_code(exc):
+    # 2 = connection not allowed by ruleset (used for blocked destinations).
+    if isinstance(exc, PermissionError):
+        return 2
     code = getattr(exc, 'errno', None)
     if code in (errno.ECONNREFUSED, 10061):
         return 5
@@ -134,14 +150,26 @@ def error_code(exc):
 
 
 class ProxyServer:
-    """Runs an asyncio proxy in a background thread; safe to stop repeatedly."""
-    def __init__(self, port, profile='TCP: разделение'):
+    """Runs an asyncio proxy in a background thread; safe to stop repeatedly.
+
+    ``policy`` is a :class:`whitelist.WhitelistPolicy`. ``upstream`` is the
+    first relay in the chain, ``chain`` optionally adds more hops: traffic then
+    travels user → relay 1 → relay 2 → … → destination, which is what lets a
+    server in another country pull traffic through a second country.
+    """
+    def __init__(self, port, profile='TCP: разделение', policy=None, upstream=None, chain=None):
         if profile not in PROFILES:
             raise ValueError('Неизвестная стратегия')
         if not isinstance(port, int) or not 0 <= port <= 65535:
             raise ValueError('Некорректный порт')
         self.port = port
         self.profile = PROFILES[profile]
+        self.policy = policy or WhitelistPolicy(default=DIRECT)
+        self.chain = list(chain or ())
+        if upstream is not None:
+            self.chain.insert(0, upstream)
+        self.relay_failures = 0
+        self.relay_successes = 0
         self.thread = None
         self.loop = None
         self.stop_event = None
@@ -256,6 +284,38 @@ class ProxyServer:
                         pass
             self.tasks.discard(task)
 
+    async def _connect(self, host, port):
+        """Route one destination direct, through the relay chain, or not at all."""
+        route = self.policy.route_for(host)
+        if route == BLOCK:
+            raise PermissionError('Назначение заблокировано правилом')
+        if route == RELAY:
+            if not self.chain:
+                raise OSError('Включён обход белых списков, но сервер не выбран')
+            try:
+                return await asyncio.wait_for(self._open_chain(host, port), CHAIN_TIMEOUT)
+            except (OSError, ValueError):
+                self.relay_failures += 1
+                raise
+        # Whitelisted and ordinary destinations always stay direct.
+        return await asyncio.wait_for(asyncio.open_connection(host, port), CONNECT_TIMEOUT)
+
+    async def _open_chain(self, host, port):
+        """Open the destination through the relay chain.
+
+        Each hop receives the destination domain (SOCKS5 ``ATYP=3``), so DNS for
+        the visited site is resolved by the relay, not by the local machine.
+        Multi-hop chains are applied in order; the last relay makes the final
+        connection.
+        """
+        stream = None
+        for index, upstream in enumerate(self.chain):
+            next_hop = self.chain[index + 1] if index + 1 < len(self.chain) else None
+            target, target_port = (next_hop.host, next_hop.port) if next_hop else (host, port)
+            stream = await upstream.open(target, target_port, over=stream)
+        self.relay_successes += 1
+        return stream
+
     async def _handshake(self, reader, writer):
         greeting = await asyncio.wait_for(reader.readexactly(2), HANDSHAKE_TIMEOUT)
         if greeting[0] != 5 or not greeting[1]:
@@ -306,7 +366,7 @@ class ProxyServer:
                 raise
             return None, association
         try:
-            remote_reader, remote_writer = await asyncio.wait_for(asyncio.open_connection(host, port), CONNECT_TIMEOUT)
+            remote_reader, remote_writer = await self._connect(host, port)
         except (OSError, asyncio.TimeoutError) as exc:
             writer.write(reply(error_code(exc)))
             await writer.drain()
