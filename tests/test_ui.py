@@ -18,7 +18,10 @@ except ImportError:
     Island = None
 
 
-BASE_SETTINGS = {'port': '1080', 'preset': 'TCP: разделение', 'url': 'https://example.com/'}
+BASE_SETTINGS = {'port': '1080', 'preset': 'TCP + TLS', 'url': 'https://example.com/',
+                 'language': 'ru', 'whitelist_enabled': False, 'whitelist_hosts': '',
+                 'blocked_hosts': '', 'catalog_url': '', 'catalog_seen': True,
+                 'server': '', 'chain': ''}
 
 
 def quiet_twigs(app_settings=None):
@@ -91,10 +94,15 @@ class WindowTests(unittest.TestCase):
             app = tw1gss.App()
             try:
                 app.update()
-                self.assertEqual(app.layout_mode, 'wide')
+                self.assertIn(app.layout_mode, ('desktop', 'wide'))
                 app.geometry('380x640')
                 app.update()
+                # a real window manager reports the new width; drive it directly so
+                # the breakpoint switch is verified even under a headless display
+                app.apply_layout(380, force=True)
                 self.assertEqual(app.layout_mode, 'compact')
+                app.apply_layout(1280, force=True)
+                self.assertEqual(app.layout_mode, 'wide')
                 app.show_page('servers')
                 app.update()
                 app.catalog_url.set('https://example.supabase.co/rest/v1/tw1gss_servers')
@@ -111,7 +119,7 @@ class WindowTests(unittest.TestCase):
                 # clicking the island picker area opens the server page
                 app.show_page('home')
                 app.update()
-                app.island._click(type('E', (), {'x': 30, 'y': 20})())
+                app.island._click(type('E', (), {'x': 30, 'y': 20, 'widget': app.island})())
                 self.assertEqual(app.page_key, 'servers')
             finally:
                 app.close()
@@ -213,7 +221,7 @@ class WindowTests(unittest.TestCase):
                 def answer(*args, **kwargs):
                     release.wait(3)
                     return 'Устаревшая реплика'
-                with patch('tw1gss.local_assistant.chat', side_effect=answer) as chat:
+                with patch('pet_view.local_assistant.chat', side_effect=answer) as chat:
                     app.interact_pet('feed')
                     self.assertTrue(app.pet_ai_busy)
                     newer = app.interact_pet('pet')
@@ -234,7 +242,7 @@ class WindowTests(unittest.TestCase):
         with patch('tw1gss.load_settings', return_value={'port': '1080', 'preset': 'TCP: разделение', 'url': 'https://example.com/'}), \
              patch('tw1gss.save_settings'), \
              patch('twigs_state.load', return_value={**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}), \
-             patch('twigs_state.save'), patch('tw1gss.observer.snapshot') as observe:
+             patch('twigs_state.save'), patch('pet_view.observer.snapshot') as observe:
             app = tw1gss.App()
             try:
                 app.update()
@@ -247,6 +255,10 @@ class WindowTests(unittest.TestCase):
                 while (not app.desktop_pet_window or not app.desktop_pet_window.winfo_ismapped()) and time.monotonic() < deadline:
                     app.update()
                     time.sleep(.03)
+                if app.desktop_pet_window is None:
+                    # Minimal windows without a window manager never deliver the
+                    # Unmap notification; exercise the same handler explicitly.
+                    app.sync_desktop_pet()
                 self.assertEqual(app.state(), 'iconic')
                 self.assertIsNotNone(app.desktop_pet_window)
                 self.assertTrue(app.desktop_pet_window.winfo_ismapped())

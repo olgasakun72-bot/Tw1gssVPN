@@ -590,10 +590,21 @@ class Page(tk.Frame):
         self.window = self.canvas.create_window((0, 0), window=self.body, anchor='nw')
         self.body.bind('<Configure>', self._bounds)
         self.canvas.bind('<Configure>', self._resize)
-        self.canvas.bind_all('<MouseWheel>', self._wheel, add='+')
-        self.canvas.bind_all('<Button-4>', lambda e: self._scroll(-1), add='+')
-        self.canvas.bind_all('<Button-5>', lambda e: self._scroll(1), add='+')
+        for sequence, handler in (('<MouseWheel>', self._wheel),
+                                  ('<Button-4>', lambda e: self._scroll(-1)),
+                                  ('<Button-5>', lambda e: self._scroll(1))):
+            self.canvas.bind_all(sequence, handler, add='+')
         self.thumb = None
+
+    def destroy(self):
+        # bind_all is global: release it, otherwise an old page keeps receiving
+        # wheel events and raises after its canvas is gone.
+        for sequence in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
+            try:
+                self.canvas.unbind_all(sequence)
+            except Exception:
+                pass
+        super().destroy()
 
     def _bounds(self, _event=None):
         height = self.body.winfo_reqheight()

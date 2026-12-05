@@ -67,7 +67,6 @@ class App(PetMixin, tk.Tk):
     def __init__(self):
         integrity.prefer_packaged_python()
         super().__init__()
-        self.withdraw()
         self.title('Tw1gss')
         self.geometry('1040x740')
         self.minsize(360, 560)
@@ -164,6 +163,9 @@ class App(PetMixin, tk.Tk):
         except tk.TclError:
             self.pet_image = tk.PhotoImage(width=1, height=1)
 
+        for variable in (self.port, self.preset, self.whitelist_hosts, self.blocked_hosts,
+                         self.catalog_url, self.server_choice, self.chain_choice):
+            variable.trace_add('write', self.settings_changed)
         self.build_shell()
         self.show_page('home')
         self.protocol('WM_DELETE_WINDOW', self.close)
@@ -182,7 +184,7 @@ class App(PetMixin, tk.Tk):
 
     # ---------------------------------------------------------------- shell
     def first_paint(self):
-        self.deiconify()
+        self.apply_layout(self.winfo_width() or 1040, force=True)
         if self.twigs['splash']:
             self.show_splash()
         else:
@@ -229,12 +231,14 @@ class App(PetMixin, tk.Tk):
         self.brand.create_text(50, 39, text='VPN · DPI', anchor='w', fill=MUTED, font=font(8, 'bold'))
 
     def on_resize(self, event):
-        if event.widget is self:
+        if event.widget is self and event.width >= 200:
             self.apply_layout(event.width)
 
-    def apply_layout(self, width):
+    def apply_layout(self, width, force=False):
+        if width < 200:
+            width = 1040
         mode = breakpoint_for(width)
-        if mode == self.layout_mode and getattr(self, '_laid_out', False):
+        if not force and mode == self.layout_mode and getattr(self, '_laid_out', False):
             return
         self.layout_mode = mode
         self._laid_out = True
@@ -456,7 +460,8 @@ class App(PetMixin, tk.Tk):
         search = tk.Frame(body, bg=SURFACE)
         search.pack(fill='x', pady=(8, 8))
         ttk.Entry(search, textvariable=self.search_text).pack(side='left', fill='x', expand=True)
-        self.search_text.trace_add('write', lambda *a: self.fill_server_list(self.server_list_box))
+        self.search_text.trace_add('write', lambda *a: self.fill_server_list(
+            getattr(self, 'server_list_box', None)))
         self.server_list_box = tk.Frame(body, bg=SURFACE)
         self.server_list_box.pack(fill='x')
         self.fill_server_list(self.server_list_box)
@@ -475,6 +480,8 @@ class App(PetMixin, tk.Tk):
         note.pack(anchor='w', pady=(6, 0))
 
     def fill_server_list(self, holder):
+        if holder is None or not holder.winfo_exists():
+            return
         for child in holder.winfo_children():
             child.destroy()
         query = (self.search_text.get() or '').strip().lower()
@@ -1023,7 +1030,8 @@ class App(PetMixin, tk.Tk):
             # a cleared field stays cleared.
             self.saved_settings['catalog_seen'] = True
             try:
-                save_settings({**self.settings_values(), 'catalog_url': self.catalog_url.get().strip()})
+                save_settings({**self.settings_values(), 'catalog_seen': True,
+                               'catalog_url': self.catalog_url.get().strip()})
             except (ValueError, OSError):
                 pass
         if servers is not None:
