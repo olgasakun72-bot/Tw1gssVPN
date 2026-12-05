@@ -22,3 +22,5 @@
 "pet_petted" = "¡Mrrr! Qué agradable.";
 "pet_played" = "¡Vamos a jugar!";
 "title" = "Tw1gss Mobile — versión preliminar";
+"copy_address" = "Copiar dirección SOCKS5";
+"copied" = "Dirección copiada";

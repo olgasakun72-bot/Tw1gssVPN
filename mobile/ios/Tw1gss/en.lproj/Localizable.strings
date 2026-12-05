@@ -22,3 +22,5 @@
 "pet_petted" = "Purr! That feels nice.";
 "pet_played" = "Let us play!";
 "title" = "Tw1gss Mobile Preview";
+"copy_address" = "Copy SOCKS5 address";
+"copied" = "Address copied";

@@ -23,4 +23,6 @@
     <string name="pet_fed">Mmm, thank you!</string>
     <string name="pet_petted">Purr! That feels nice.</string>
     <string name="pet_played">Let us play!</string>
+    <string name="copy_address">Copy SOCKS5 address</string>
+    <string name="copied">Address copied</string>
 </resources>

@@ -1,0 +1,68 @@
+name: Publish versioned preview
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  mobile:
+    if: startsWith(github.event.head_commit.message, '[publish-version]')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/mobile.yml
+  desktop:
+    if: startsWith(github.event.head_commit.message, '[publish-version]')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-preview.yml
+    with:
+      bundle_only: true
+  publish:
+    needs: [mobile, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-windows
+          path: release-files
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-linux
+          path: release-files
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-macos
+          path: release-files
+      - uses: actions/download-artifact@v4
+        with:
+          name: Tw1gss-Android-debug-preview
+          path: release-files
+      - uses: actions/download-artifact@v4
+        with:
+          name: Tw1gss-iOS-simulator-preview
+          path: release-files
+      - name: Create a tested prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\n\r' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid VERSION' >&2; exit 1; }
+          tag="v$version"
+          zip -qry release-files/Tw1gss-documentation.zip README.md docs assets/logo.png
+          cd release-files
+          mv app-debug.apk Tw1gss-Android-debug.apk
+          test -f Tw1gssDPI-Windows-x64.zip
+          test -f Tw1gssDPI-Linux-x86_64.tar.gz
+          test -f Tw1gssDPI-macOS-arm64.zip
+          test -f Tw1gss-Android-debug.apk
+          test -f Tw1gss-iOS-simulator-preview.zip
+          sha256sum Tw1gss* > SHA256SUMS.txt
+          gh release create "$tag" --target "$SOURCE_SHA" --prerelease --title "Tw1gss DPI $tag · Preview" --notes-file ../RELEASE_NOTES.md Tw1gss* SHA256SUMS.txt

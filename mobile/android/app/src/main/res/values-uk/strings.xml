@@ -23,4 +23,6 @@
     <string name="pet_fed">Мур, дякую за смаколик!</string>
     <string name="pet_petted">Мурр! Дуже приємно.</string>
     <string name="pet_played">Нумо грати!</string>
+    <string name="copy_address">Скопіювати адресу SOCKS5</string>
+    <string name="copied">Адресу скопійовано</string>
 </resources>

@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import android.content.Context;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.os.Build;
 import android.widget.Button;
@@ -17,6 +18,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -50,12 +52,26 @@ public final class NativeProxyTest {
         }
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
+                assertFalse(activity.findViewById(R.id.proxy_copy).isEnabled());
                 ((EditText)activity.findViewById(R.id.port_entry)).setText(String.valueOf(proxyPort));
                 ((Button)activity.findViewById(R.id.proxy_toggle)).performClick();
             });
             long deadline = System.currentTimeMillis() + 10000;
             while (!NativeProxy.isRunning() && System.currentTimeMillis() < deadline) Thread.sleep(50);
             assertTrue("Foreground service did not start", NativeProxy.isRunning());
+            AtomicBoolean copyEnabled = new AtomicBoolean();
+            deadline = System.currentTimeMillis() + 10000;
+            while (!copyEnabled.get() && System.currentTimeMillis() < deadline) {
+                scenario.onActivity(activity -> copyEnabled.set(activity.findViewById(R.id.proxy_copy).isEnabled()));
+                if (!copyEnabled.get()) Thread.sleep(50);
+            }
+            assertTrue("Copy button did not become enabled", copyEnabled.get());
+            scenario.onActivity(activity -> {
+                ((Button) activity.findViewById(R.id.proxy_copy)).performClick();
+                ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                assertNotNull(clipboard.getPrimaryClip());
+                assertEquals("127.0.0.1:" + proxyPort, clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            });
             try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
                 socket.setSoTimeout(5000);
                 socket.getOutputStream().write(new byte[]{5, 1, 0});
@@ -65,6 +81,12 @@ public final class NativeProxyTest {
             deadline = System.currentTimeMillis() + 10000;
             while (NativeProxy.isRunning() && System.currentTimeMillis() < deadline) Thread.sleep(50);
             assertFalse("Foreground service did not stop", NativeProxy.isRunning());
+            deadline = System.currentTimeMillis() + 10000;
+            while (copyEnabled.get() && System.currentTimeMillis() < deadline) {
+                scenario.onActivity(activity -> copyEnabled.set(activity.findViewById(R.id.proxy_copy).isEnabled()));
+                if (copyEnabled.get()) Thread.sleep(50);
+            }
+            assertFalse("Copy button remained enabled", copyEnabled.get());
         }
     }
 

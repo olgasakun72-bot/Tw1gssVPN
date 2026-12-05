@@ -6,4 +6,5 @@
     <item name="pet_pet" type="id" />
     <item name="pet_play" type="id" />
     <item name="pet_reaction" type="id" />
+    <item name="proxy_copy" type="id" />
 </resources>
