@@ -1,4 +1,4 @@
-name: Publish versioned preview
+name: Publish versioned release
 
 on:
   push:
@@ -73,4 +73,4 @@ jobs:
           test -f Tw1gss-Android-debug.apk
           test -f Tw1gss-iOS-simulator-preview.zip
           sha256sum Tw1gss* > SHA256SUMS.txt
-          gh release create "$tag" --target "$SOURCE_SHA" --prerelease --title "Tw1gss DPI $tag · Preview" --notes-file ../RELEASE_NOTES.md Tw1gss* SHA256SUMS.txt
+          gh release create "$tag" --target "$SOURCE_SHA" --title "Tw1gss DPI $tag" --notes-file ../RELEASE_NOTES.md Tw1gss* SHA256SUMS.txt
