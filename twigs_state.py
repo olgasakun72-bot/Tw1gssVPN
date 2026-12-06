@@ -13,6 +13,7 @@ DEFAULT = {
     'terms_seen': False,
     'splash': True,
     'motion': True,
+    'quiet': False,
     'sound': False,
     'pet_enabled': True,
     'desktop_pet': True,
@@ -39,7 +40,7 @@ def validated(data):
     result = copy.deepcopy(DEFAULT)
     if not isinstance(data, dict):
         return result
-    for key in ('terms_seen', 'splash', 'motion', 'sound', 'pet_enabled', 'desktop_pet', 'desktop_reactions', 'observe', 'auto_react'):
+    for key in ('terms_seen', 'splash', 'motion', 'quiet', 'sound', 'pet_enabled', 'desktop_pet', 'desktop_reactions', 'observe', 'auto_react'):
         if isinstance(data.get(key), bool):
             result[key] = data[key]
     if data.get('theme') in ('Фиолетовая', 'Монохромная', 'Своя', 'Зелёная', 'Синяя', 'Красная'):

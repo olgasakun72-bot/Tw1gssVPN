@@ -63,6 +63,7 @@ Source: "..\VERSION"; DestDir: "{app}"; DestName: "VERSION"; Flags: ignoreversio
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
 Source: "..\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\logo.png"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "..\ui\*"; DestDir: "{app}\ui"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\Tw1gss"; Filename: "{app}\Tw1gssDPI.exe"

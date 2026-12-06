@@ -1,26 +1,36 @@
-"""Tw1gss: a modern, adaptive desktop interface for the local SOCKS5 proxy.
+"""Tw1gss desktop app: a local web interface instead of a Tk window.
 
-Layout at a glance:
+The UI is plain HTML/CSS/JS served by a tiny stdlib HTTP server on ``127.0.0.1``
+and opened in the default browser or in a minimal native window. Python keeps
+only what it is good at — the SOCKS5/DPI engine, the Supabase catalogue and the
+settings file — and talks to the interface over a small JSON API.
 
-    ┌ Tw1gss        (Dynamic Island: server · uptime · speed · Connect) ┐
-    │                                                                    │
-    │                       one focused page at a time                   │
-    │                                                                    │
-    └ navigation rail (desktop) or bottom bar (phone) ───────────────────┘
+Why this shape:
 
-Everything is drawn with canvases and ttk styles from :mod:`theme`, so the same
-code renders sharply from a 360 px phone window to an ultrawide monitor, with
-no blurred or upscaled bitmaps.
+* the interface is CSS, so it looks the same on every machine and every DPI, and
+  it can be updated without touching the engine;
+* no Tk means the Windows build does not need a bundled Tcl/Tk runtime, which
+  removes roughly ten megabytes and the "window looks broken" class of bugs;
+* the same ``ui/`` folder can be served on a phone later without a rewrite.
+
+Run ``python3 tw1gss.py`` (or the packaged ``Tw1gssDPI.exe``); nothing else is
+required.
 """
 import http.client
-import webbrowser
-import queue
+import json
+import mimetypes
+import os
+import shutil
+import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import time
-import tkinter as tk
+import urllib.parse
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from tkinter import messagebox, ttk
 
 import i18n
 import integrity
@@ -29,977 +39,164 @@ import twigs_state
 import updater
 from proxy_check import check_https
 from settings import DEFAULT_CATALOG, DEFAULTS, load_settings, parse_port, save_settings
-from theme import (ACCENT, ACCENT2, ACCENT_DEEP, BG, BORDER, BORDER_SOFT, DANGER, DIM,
-                   LIFT, MUTED, OK, StyleBook, SURFACE, SURFACE_ALT, TEXT, breakpoint_for, font,
-                   mix, pick_font, rounded_rect, shade)
-import privacy_text
 from ui_helpers import brave_command, check_error_message, start_error_message
-import art
-from widgets import (Backdrop, Card, Drawer, Island, ListRow, Page, PowerButton, RoundButton,
-                     Segmented, Switch, Toast)
 from whitelist import RELAY, RuleError, WhitelistPolicy
 
 from engine import HOST, PROFILES, ProxyServer
 
-PROFILE_DESCRIPTIONS = {
-    'Без обхода': 'Обычное соединение без изменения данных. Для сравнения.',
-    'TCP: разделение': 'Первая отправка TCP делится на части. Сеть может собрать их обратно.',
-    'TLS: разделение записи': 'Делится первая запись TLS. Некоторые серверы её отклоняют.',
-    'TCP + TLS': 'Оба способа сразу. Результат зависит от сайта и сети.',
-}
-SIMPLE_PROFILES = [('Авто', 'TCP + TLS'), ('Прокси', 'Без обхода')]
-# Drawer entries: (key, label, vector icon, one-line hint). «Сайт» opens the project page.
-DRAWER = [('home', 'Главная', 'home', 'кнопка подключения'),
-          ('servers', 'Серверы', 'globe', 'список стран и свой VPS'),
-          ('settings', 'Настройки', 'sliders', 'режим, порт, белые списки'),
-          ('help', 'Помощь', 'help', 'как настроить браузер'),
-          ('site', 'Сайт', 'external', 'страница проекта')]
+API_VERSION = 1
+UI_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) / 'ui'
+
+BROWSER_NAMES = ('msedge', 'chrome', 'chromium', 'brave', 'chromium-browser',
+                 'google-chrome', 'microsoft-edge')
 
 
-class DisplayVar(tk.StringVar):
-    def __init__(self, translate, **kwargs):
-        self.translate = translate
-        if 'value' in kwargs:
-            kwargs['value'] = translate(kwargs['value'])
-        super().__init__(**kwargs)
+def _find_browser(name):
+    """Path to an installed Chromium-family browser, or ``None``."""
+    found = shutil.which(name)
+    if found:
+        return found
+    roots = []
+    if sys.platform == 'win32':
+        for env in ('PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'):
+            base = os.environ.get(env)
+            if base:
+                roots += [Path(base) / 'Microsoft/Edge/Application/msedge.exe',
+                          Path(base) / 'Google/Chrome/Application/chrome.exe',
+                          Path(base) / 'BraveSoftware/Brave-Browser/Application/brave.exe']
+    elif sys.platform == 'darwin':
+        roots += [Path('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'),
+                  Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')]
+    for candidate in roots:
+        if candidate.is_file():
+            return candidate
+    return None
 
-    def set(self, value):
-        super().set(self.translate(value))
+
+class ApiError(Exception):
+    """Anything the interface should show as a red banner instead of a crash."""
+
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
 
 
-class App(tk.Tk):
+class Engine:
+    """Everything behind the interface: proxy lifecycle, catalogue, settings."""
+
     def __init__(self):
-        integrity.prefer_packaged_python()
-        super().__init__()
-        self.title('Tw1gss')
-        self.geometry('1040x740')
-        self.minsize(360, 560)
-        self.configure(bg=BG)
-        self.family = pick_font(self)
-        self.styles = StyleBook(self, self.family).apply()
-
-        # --- state ---------------------------------------------------------
+        self.lock = threading.RLock()
         self.proxy = None
         self.pending_proxy = None
-        self.start_results = queue.Queue()
-        self.results = queue.Queue()
-        self.closing = threading.Event()
+        self.ready = False
         self.active_port = None
         self.active_preset = None
         self.connected_at = None
-        self.ready = False
-        self.checking = False
-        self.generation = 0
-        self.page_generation = 0
-        self.page_key = 'home'
-        self.layout_mode = 'desktop'
-        self.current_page = None
-        self.nav_buttons = {}
-        self.server_rows = {}
-        self.server_map = {'Не выбран': ''}
-        self.server_secrets = {}
-        self.catalog_busy = False
-        self.speed_busy = False
         self.speed_value = 0.0
         self.speed_peak = 0.0
-
-        # Follow the system accent preferences; no pet, no observation, no panel.
-        prefs = twigs_state.load()
-        self.quiet = bool(prefs.get('quiet', False))
-        self.motion = prefs.get('motion', True) is not False
-        self.sound = bool(prefs.get('sound', False))
-        self.terms_seen = bool(prefs.get('terms_seen', False))
-
-        values = load_settings()
-        self.language = values.get('language', 'ru')
-        self.catalog = i18n.load_catalog(self.language)
-        if values['preset'] not in PROFILES:
-            values['preset'] = DEFAULTS['preset']
-        self.port = tk.StringVar(value=values['port'])
-        self.preset = tk.StringVar(value=values['preset'])
-        self.url = tk.StringVar(value=values['url'])
-        self.mode = tk.StringVar(value='Авто' if values['preset'] == 'TCP + TLS' else 'Прокси')
-        self.whitelist_enabled = tk.BooleanVar(value=bool(values.get('whitelist_enabled')))
-        self.whitelist_hosts = tk.StringVar(value=values.get('whitelist_hosts', ''))
-        self.blocked_hosts = tk.StringVar(value=values.get('blocked_hosts', ''))
-        # With no saved catalogue, use the published test relays so a fresh
-        # install can connect to another country in one click.
-        # A saved catalogue wins; otherwise the published test relays are used.
-        self.catalog_url = tk.StringVar(value=(values.get('catalog_url') or
-                                               (DEFAULT_CATALOG if not values.get('catalog_seen') else '')))
-        self.server_choice = tk.StringVar(value=values.get('server', ''))
-        self.chain_choice = tk.StringVar(value=values.get('chain', ''))
-        self.search_text = tk.StringVar()
-        self.server_list = server_catalog.load_local()
-        self.server_labels()
-        current_label = next((label for label, code in i18n.LANGUAGES.items() if code == self.language), 'Русский')
-        self.language_choice = tk.StringVar(value=current_label)
-        self.saved_settings = self.settings_values()
-
-        self.status = tk.StringVar(value='Не подключено')
-        self.status_hint = tk.StringVar(value='Выберите сервер в центре сверху и нажмите «Подключиться».')
-        self.address = tk.StringVar(value='Нет активного адреса')
-        self.profile_display = tk.StringVar(value='Не запущен')
-        self.result = tk.StringVar(value='Проверка сайта покажет, работает ли маршрут.')
-        self.catalog_status = tk.StringVar(value='Каталог: локальные серверы')
-        self.update_status = tk.StringVar(value='Проверяем обновления…')
-        self.asset_base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-
-        for variable in (self.port, self.preset, self.whitelist_hosts, self.blocked_hosts,
-                         self.catalog_url, self.server_choice, self.chain_choice):
-            variable.trace_add('write', self.settings_changed)
-        self.build_shell()
-        self.show_page('home')
-        self.protocol('WM_DELETE_WINDOW', self.close)
-        self.bind('<Escape>', lambda e: self.toggle_drawer(False))
-        self.bind('<Configure>', self.on_resize, add='+')
-        self.after(120, self.first_paint)
-        self.after(200, self.poll)
-        self.after(1000, self.speed_tick)
-        self.after(7000, self.check_updates)
-        # A fresh install has the published catalogue: fetch it straight away.
-        if str(self.catalog_url.get()).strip():
-            self.after(800, self.refresh_catalog)
-
-    # ---------------------------------------------------------------- shell
-    def first_paint(self):
-        self.apply_layout(self.winfo_width() or 1040, force=True)
-        self.show_terms()
-
-    def tr(self, text):
-        return i18n.translate(text, self.catalog)
-
-    def build_shell(self):
-        self.shell = tk.Frame(self, bg=BG)
-        self.shell.pack(fill='both', expand=True)
-        # A slim top row holds only the menu arrow, so nothing covers the island.
-        self.topbar = tk.Frame(self.shell, bg=BG)
-        self.topbar.pack(fill='x', padx=12, pady=(12, 0))
-        self.menu_button = tk.Canvas(self.topbar, width=42, height=38, bg=BG,
-                                     highlightthickness=0, bd=0, cursor='hand2')
-        self.menu_button.pack(side='left')
-        self.menu_button.bind('<Button-1>', lambda e: self.toggle_drawer())
-        self.menu_button.bind('<Enter>', lambda e: self.paint_menu(True))
-        self.menu_button.bind('<Leave>', lambda e: self.paint_menu(False))
-        self.status_label = None
-        self.drawer = None
-        self.backdrop = None
-        self.drawer_open = False
-        self.island = None
-        self.toast = Toast(self.shell, '')
-        self.content = tk.Frame(self.shell, bg=BG)
-        self.content.pack(fill='both', expand=True, padx=10, pady=(6, 0))
-        self.paint_menu(False)
-        self.apply_layout(self.winfo_width() or 1040)
-
-    def paint_menu(self, hover=False):
-        canvas = self.menu_button
-        canvas.delete('all')
-        width = canvas.winfo_width() or 42
-        mid = width / 2
-        rounded_rect(canvas, 2, 2, width - 2, 36, radius=18,
-                     fill=SURFACE_ALT if (hover or getattr(self, 'drawer_open', False)) else SURFACE,
-                     outline=ACCENT if getattr(self, 'drawer_open', False) else BORDER)
-        colour = ACCENT2 if (hover or getattr(self, 'drawer_open', False)) else MUTED
-        # three-line menu mark, drawn as vectors
-        for offset in (-6, 0, 6):
-            canvas.create_line(mid - 7, 19 + offset, mid + 7, 19 + offset, fill=colour,
-                               width=2, capstyle='round')
-
-    # ------------------------------------------------------------- drawer
-    def toggle_drawer(self, value=None):
-        self.drawer_open = (not getattr(self, 'drawer_open', False)) if value is None else bool(value)
-        self.paint_menu(False)
-        if self.drawer_open:
-            if getattr(self, 'drawer', None) is None:
-                self.drawer = Drawer(self, DRAWER, command=self.on_drawer)
-                self.backdrop = Backdrop(self, command=lambda: self.toggle_drawer(False))
-            self.backdrop.place(x=0, y=0, relwidth=1, relheight=1)
-            self.drawer.place(x=0, y=0, width=Drawer.WIDTH + 8,
-                              height=max(420, self.winfo_height()))
-            # place() order is enough: the drawer itself is created after the
-            # backdrop, and Canvas has no widget-level lift() (only tag_raise).
-
-            self.drawer.set_active(self.page_key)
-            self.drawer.slide = 0.0
-            self.drawer.animate(True)
-            self.backdrop.fade(True)
-        elif getattr(self, 'drawer', None) is not None:
-            self.drawer.animate(False)
-            self.backdrop.fade(False)
-            # give the slide a chance to finish even on a busy event loop
-            self.after(220, self.drawer.place_forget)
-
-    def on_drawer(self, key):
-        self.toggle_drawer(False)
-        if key is None:
-            return
-        if key == 'site':
-            self.open_site()
-            return
-        self.show_page(key)
-
-    def open_site(self):
-        url = 'https://github.com/olgasakun72-bot/Tw1gssVPN'
-        try:
-            webbrowser.open(url)
-            self.toast_tone('Открываем страницу проекта.', 'info')
-        except Exception:
-            self.copy_text(url)
-            self.toast_tone('Ссылка скопирована: ' + url, 'info')
-
-    def on_resize(self, event):
-        if event.widget is not self or event.width < 200:
-            return
-        self.apply_layout(event.width)
-        if getattr(self, 'drawer_open', False) and getattr(self, 'drawer', None) is not None:
-            self.drawer.place_configure(height=max(420, self.winfo_height()))
-
-    def apply_layout(self, width, force=False):
-        if width < 200:
-            width = 1040
-        mode = breakpoint_for(width)
-        if not force and mode == self.layout_mode and getattr(self, '_laid_out', False):
-            return
-        self.layout_mode = mode
-        self._laid_out = True
-        self.content.pack_configure(padx=4 if mode == 'compact' else 10)
-        self.show_page(self.page_key, force=True)
-
-    def show_page(self, key, force=False):
-        if key not in ('home', 'servers', 'settings', 'help'):
-            key = 'home'
-        if force or key != self.page_key or self.current_page is None:
-            self.page_key = key
-            self.page_generation += 1
-            if self.current_page is not None:
-                self.current_page.destroy()
-                self.current_page = None
-            self.build_page(key, self.page_generation)
-        if getattr(self, 'drawer', None) is not None:
-            self.drawer.set_active(key)
-        self.island_clear()
-
-    def build_page(self, key, generation=None):
-        """(Re)build one page; the island lives on top of the page content."""
-        generation = self.page_generation if generation is None else generation
-        if self.current_page is not None:
-            self.current_page.destroy()
-            self.current_page = None
-        page = Page(self.content, BG)
-        page.pack(fill='both', expand=True)
-        pad = 0 if self.layout_mode == 'compact' else 6
-        page.body.configure(padx=pad)
-        # the island is always the first thing on the page, centred at the top
-        self.island_holder = tk.Frame(page.body, bg=BG)
-        self.island_holder.pack(fill='x', pady=(0, 10))
-        island_width = 560 if self.layout_mode != 'compact' else 340
-        self.island = Island(self.island_holder, self, width=island_width)
-        self.island.pack()
-        self.island.set_state(**self.island_state())
-        self.island.set_servers(self.server_list)
-        builders = {'home': self.build_home, 'servers': self.build_servers,
-                    'settings': self.build_settings, 'help': self.build_help}
-        builders[key](page.body)
-        self.current_page = page
-        if self.motion:
-            self.fade_in(page, generation)
-
-    def island_state(self):
-        """Current island snapshot, shared by every page."""
-        online = self.ready
-        busy = self.pending_proxy is not None
-        server = self.selected_server(self.server_choice)
-        status = 'on' if online else ('connecting' if busy else 'off')
-        return {'status': status,
-                'country': (server.country if server else '—') or '—',
-                'city': server.city if server else '',
-                'server': server.label() if server else 'Сервер не выбран',
-                'key': server.key if server else '',
-                'uptime': self.uptime_text() if online else '—',
-                'speed': Island._format_speed(self.speed_value) if online else '0 КБ/с',
-                'route': 'Через сервер' if (online and server) else 'Локально'}
-
-    def island_clear(self):
-        """Close the expanded island sheet (used on page switches)."""
-        if getattr(self, 'island', None) is not None:
-            try:
-                if self.island.expanded:
-                    self.island.toggle_expanded(False)
-            except tk.TclError:
-                pass
-
-    def fade_in(self, page, generation, step=0, steps=8):
-        """Reveal a new page with a short opacity ramp on a dimming plate.
-
-        Tk cannot alpha-blend widgets, so the ramp is drawn as a full-cover plate
-        that lightens in eight steps. It reads as a fade, costs nothing and keeps
-        the interface free of blur or stretched bitmaps.
-        """
-        if generation != self.page_generation or not page.winfo_exists():
-            return
-        try:
-            page.canvas.delete('fade')
-            if step < steps:
-                level = 0.55 * (1 - step / steps)
-                width = page.canvas.winfo_width() or 900
-                height = page.canvas.winfo_height() or 700
-                page.canvas.create_rectangle(0, 0, width, height, fill=mix('#000000', BG, level),
-                                             outline='', tags='fade')
-                page.canvas.after(18, self.fade_in, page, generation, step + 1, steps)
-        except tk.TclError:
-            pass
-
-    def fill_island_servers(self):
-        if getattr(self, 'island', None) is not None:
-            self.island.set_servers(self.server_list)
-
-    def heading(self, parent, title, subtitle=''):
-        holder = tk.Frame(parent, bg=BG)
-        holder.pack(fill='x', pady=(4, 14))
-        tk.Label(holder, text=title, bg=BG, fg=TEXT, font=font(22, 'bold'), anchor='w').pack(anchor='w')
-        if subtitle:
-            tk.Label(holder, text=subtitle, bg=BG, fg=MUTED, font=font(10), anchor='w',
-                     justify='left', wraplength=max(280, self.winfo_width() - 90)).pack(anchor='w', pady=(4, 0))
-        return holder
-
-    def section(self, parent, title):
-        row = tk.Frame(parent, bg=BG)
-        row.pack(fill='x', pady=(10, 6))
-        tk.Label(row, text=title.upper(), bg=BG, fg=DIM, font=font(8, 'bold'), anchor='w').pack(anchor='w')
-        return row
-
-    def field(self, parent, label, variable, hint='', show=None, width=None):
-        holder = tk.Frame(parent, bg=SURFACE)
-        holder.pack(fill='x', pady=(0, 10))
-        tk.Label(holder, text=label, bg=SURFACE, fg=MUTED, font=font(9), anchor='w').pack(anchor='w')
-        entry = ttk.Entry(holder, textvariable=variable, show=show or '', width=width or 24)
-        entry.pack(fill='x', pady=(4, 0))
-        if hint:
-            tk.Label(holder, text=hint, bg=SURFACE, fg=DIM, font=font(8), anchor='w',
-                     justify='left', wraplength=max(240, self.winfo_width() - 120)).pack(anchor='w', pady=(3, 0))
-        return entry
-
-    # ----------------------------------------------------------------- home
-    def build_home(self, parent):
-        """Centered hero: the round button, then the live facts as small chips."""
-        holder = tk.Frame(parent, bg=BG)
-        holder.pack(fill='both', expand=True)
-        column = tk.Frame(holder, bg=BG)
-        column.place(relx=0.5, rely=0.02, anchor='n')
-        size = 170 if self.layout_mode == 'compact' else 236
-        self.power = PowerButton(column, command=self.toggle_proxy, size=size)
-        self.power.pack()
-        self.home_caption = tk.Label(column, textvariable=self.status, bg=BG, fg=MUTED,
-                                     font=font(11), justify='center',
-                                     wraplength=max(240, self.winfo_width() - 120))
-        self.home_caption.pack(pady=(14, 0))
-        self.home_line = tk.Label(column, text='', bg=BG, fg=ACCENT2, font=font(10, 'bold'))
-        self.home_line.pack(pady=(6, 0))
-        hint = tk.Label(column, text='Как подключить браузер по DPI →', bg=BG, fg=ACCENT2,
-                        font=font(9, 'bold'), cursor='hand2')
-        hint.pack(pady=(14, 0))
-        hint.bind('<Button-1>', lambda e: self.show_page('help'))
-        hint.bind('<Enter>', lambda e: hint.configure(fg=ACCENT))
-        hint.bind('<Leave>', lambda e: hint.configure(fg=ACCENT2))
-        self.refresh_home()
-
-    def refresh_home(self):
-        if self.page_key != 'home' or self.current_page is None:
-            return
-        online, busy = self.ready, self.pending_proxy is not None
-        try:
-            self.power.set_state('on' if online else ('connecting' if busy else 'off'))
-            self.home_caption.config(fg=OK if online else (ACCENT2 if busy else MUTED),
-                                     text=(self.status_hint.get() if online else
-                                           ('Подключаемся — проверяем сервер.' if busy else
-                                            'Выберите сервер в капсуле сверху и нажмите кнопку.')))
-            if online:
-                self.home_line.config(text=f"{self.address.get()}   ·   {self.uptime_text()}"
-                                            f"   ·   {Island._format_speed(self.speed_value)}")
-            else:
-                server = self.selected_server(self.server_choice)
-                self.home_line.config(text=f'Сервер: {server.label()}' if server else 'Сервер не выбран')
-        except (tk.TclError, AttributeError):
-            pass
-
-    # -------------------------------------------------------------- servers
-    def build_servers(self, parent):
-        # The catalogue itself is reachable from the island on every page; this
-        # page is the full-screen list for long browsing and for own servers.
-        self.heading(parent, 'Серверы', 'Наш список стран. Свой VPS добавляется кнопкой ниже.')
-        card = Card(parent)
-        card.pack(fill='x', pady=(0, 12))
-        body = card.body
-        current = self.selected_server(self.server_choice)
-        head = tk.Frame(body, bg=SURFACE)
-        head.pack(fill='x')
-        tk.Label(head, text='Выбран', bg=SURFACE, fg=DIM, font=font(8, 'bold')).pack(anchor='w')
-        tk.Label(head, text=current.label() if current else 'Сервер не выбран', bg=SURFACE,
-                 fg=TEXT, font=font(13, 'bold')).pack(anchor='w')
-        tk.Label(head, text=f'{current.host}:{current.port}' if current else 'Каталог загрузится сам при запуске.',
-                 bg=SURFACE, fg=MUTED, font=font(8)).pack(anchor='w', pady=(2, 0))
-        buttons = tk.Frame(body, bg=SURFACE)
-        buttons.pack(fill='x', pady=(12, 0))
-        RoundButton(buttons, 'Выбрать свой сервер', self.add_server_dialog, height=40).pack(side='left')
-        RoundButton(buttons, 'Обновить каталог', self.refresh_catalog, kind='ghost',
-                    height=40).pack(side='left', padx=8)
-        if current:
-            RoundButton(buttons, 'Проверить', self.test_server, kind='ghost',
-                        height=40).pack(side='left')
-
-        card = Card(parent)
-        card.pack(fill='x', pady=(0, 12))
-        body = card.body
-        head = tk.Frame(body, bg=SURFACE)
-        head.pack(fill='x')
-        tk.Label(head, text='Наши серверы', bg=SURFACE, fg=TEXT, font=font(12, 'bold')).pack(side='left')
-        tk.Label(head, textvariable=self.catalog_status, bg=SURFACE, fg=MUTED,
-                 font=font(8)).pack(side='right')
-        search = tk.Frame(body, bg=SURFACE)
-        search.pack(fill='x', pady=(8, 8))
-        ttk.Entry(search, textvariable=self.search_text).pack(side='left', fill='x', expand=True)
-        self.search_text.trace_add('write', lambda *a: self.fill_server_list(
-            getattr(self, 'server_list_box', None)))
-        self.server_list_box = tk.Frame(body, bg=SURFACE)
-        self.server_list_box.pack(fill='x')
-        self.fill_server_list(self.server_list_box)
-        tk.Label(body, text='Список стран приходит из Supabase. Бесплатные тестовые релеи могут '
-                            'пропадать — тогда «Обновить каталог».',
-                 bg=SURFACE, fg=DIM, font=font(8), anchor='w', justify='left',
-                 wraplength=max(240, self.winfo_width() - 120)).pack(anchor='w', pady=(8, 0))
-
-    def fill_server_list(self, holder):
-        if holder is None or not holder.winfo_exists():
-            return
-        for child in holder.winfo_children():
-            child.destroy()
-        query = (self.search_text.get() or '').strip().lower()
-        active = self.selected_server(self.server_choice)
-        active_key = active.key if active else ''
-        shown = 0
-        for server in self.server_list:
-            haystack = ' '.join((server.name, server.country, server.city, server.host)).lower()
-            if query and query not in haystack:
-                continue
-            row = ListRow(holder, server.label(), f'{server.host}:{server.port}',
-                          badge=(server.country or '•')[:3], selected=server.key == active_key,
-                          command=lambda s=server: self.choose_server(s))
-            row.pack(fill='x', pady=3)
-            shown += 1
-            if shown >= 60:
-                break
-        if not shown:
-            tk.Label(holder, text='Список пуст — нажмите «Обновить каталог».',
-                     bg=SURFACE, fg=MUTED, font=font(9), anchor='w').pack(anchor='w', pady=8)
-
-    def choose_server(self, server):
-        self.server_choice.set(server.key)
-        self.settings_changed()
-        if getattr(self, 'island', None) is not None:
-            self.island.set_state(**self.island_state())
-            self.island.set_servers(self.server_list)
-        self.refresh_home()
-        if self.page_key == 'servers' and self.current_page is not None:
-            self.show_page('servers', force=True)
-        self.toast_tone(f'Сервер: {server.label()}' + ('  ·  переподключитесь' if self.ready else ''), 'info')
-
-    def set_chain(self, server):
-        self.chain_choice.set(server.key)
-        self.settings_changed()
-        self.toast_tone(f'Промежуточный сервер: {server.label()}', 'info')
-
-    def test_server(self):
-        server = self.selected_server(self.server_choice)
-        if not server:
-            self.toast_tone('Сначала выберите сервер.', 'warn')
-            return
-        self.toast_tone(f'Проверяем {server.host}:{server.port}…', 'info')
-
-        def work():
-            import socket
-            started = time.monotonic()
-            try:
-                with socket.create_connection((server.host, server.port), timeout=6):
-                    elapsed = (time.monotonic() - started) * 1000
-                self.results.put(('toast', (f'Сервер отвечает · {elapsed:.0f} мс', 'ok')))
-            except OSError as exc:
-                self.results.put(('toast', (f'Сервер недоступен: {exc}', 'warn')))
-        threading.Thread(target=work, daemon=True).start()
-
-    def close_server_picker(self):
-        self.island_clear()
-
-    # -------------------------------------------------------------- settings
-    def build_settings(self, parent):
-        self.heading(parent, 'Настройки', 'Только главное. Остальное — в расширенных параметрах.')
-        card = Card(parent)
-        card.pack(fill='x', pady=(0, 12))
-        body = card.body
-        tk.Label(body, text='Режим', bg=SURFACE, fg=TEXT, font=font(12, 'bold')).pack(anchor='w')
-        Segmented(body, self.mode, SIMPLE_PROFILES, command=self.on_mode, height=40).pack(fill='x', pady=(8, 4))
-        self.preset_note = tk.Label(body, text=PROFILE_DESCRIPTIONS.get(self.preset.get(), ''),
-                                    bg=SURFACE, fg=MUTED, font=font(9), anchor='w', justify='left',
-                                    wraplength=max(240, self.winfo_width() - 120))
-        self.preset_note.pack(anchor='w', pady=(2, 10))
-        self.port_entry = self.field(body, 'Адрес для браузера', self.port,
-                                     'Обычно 127.0.0.1:1080. Менять нужно только если порт занят.')
-        switch_row = tk.Frame(body, bg=SURFACE)
-        switch_row.pack(fill='x', pady=(4, 2))
-        texts = tk.Frame(switch_row, bg=SURFACE)
-        texts.pack(side='left', fill='x', expand=True)
-        tk.Label(texts, text='Обход белых списков', bg=SURFACE, fg=TEXT, font=font(11, 'bold')).pack(anchor='w')
-        tk.Label(texts, text='Разрешённые сайты — напрямую, остальные — через сервер.',
-                 bg=SURFACE, fg=MUTED, font=font(9), anchor='w', justify='left',
-                 wraplength=max(200, self.winfo_width() - 220)).pack(anchor='w')
-        Switch(switch_row, self.whitelist_enabled, command=lambda: (self.settings_changed(),
-                                                                   self.refresh_extras())).pack(side='right')
-
-        self.extras_button = RoundButton(parent, 'Расширенные параметры', self.toggle_extras, kind='ghost',
-                                         height=44)
-        self.extras_button.pack(fill='x', pady=(0, 10))
-        self.extras = tk.Frame(parent, bg=BG)
-        self.save_button = RoundButton(parent, 'Сохранить', self.save_clicked, height=46)
-        self.save_button.pack(fill='x', pady=(4, 6))
-        self.settings_note = tk.Label(parent, textvariable=self.update_status, bg=BG, fg=DIM,
-                                      font=font(8), anchor='w', justify='left',
-                                      wraplength=max(240, self.winfo_width() - 80))
-        self.settings_note.pack(anchor='w')
-        self.build_extras(self.extras)
-
-    def refresh_extras(self):
-        if not getattr(self, 'extras_open', False) or not self.extras.winfo_exists():
-            return
-        for child in self.extras.winfo_children():
-            child.destroy()
-        self.build_extras(self.extras)
-
-    def toggle_extras(self):
-        self.extras_open = not getattr(self, 'extras_open', False)
-        if self.extras_open:
-            self.extras.pack(fill='x', before=self.save_button, pady=(0, 10))
-            self.refresh_extras()
-            self.extras_button.set_text('Скрыть расширенные параметры')
-        else:
-            self.extras.pack_forget()
-            self.extras_button.set_text('Расширенные параметры')
-
-    def build_extras(self, holder):
-        card = Card(holder)
-        card.pack(fill='x', pady=(0, 12))
-        body = card.body
-        tk.Label(body, text='Список напрямую и блокировка', bg=SURFACE, fg=TEXT,
-                 font=font(12, 'bold')).pack(anchor='w')
-        self.whitelist_entry = self.field(body, 'Белый список', self.whitelist_hosts,
-                                          'example.ru, *.gosuslugi.ru, 10.0.0.0/8')
-        self.blocked_entry = self.field(body, 'Блокировать', self.blocked_hosts, 'ads.example')
-        self.whitelist_entry.bind('<KeyRelease>', self.settings_changed)
-        self.blocked_entry.bind('<KeyRelease>', self.settings_changed)
-
-        card = Card(holder)
-        card.pack(fill='x', pady=(0, 12))
-        body = card.body
-        tk.Label(body, text='Серверы и цепочка', bg=SURFACE, fg=TEXT, font=font(12, 'bold')).pack(anchor='w')
-        tk.Label(body, text='Необязательный промежуточный сервер: вы → A → B → сайт.',
-                 bg=SURFACE, fg=MUTED, font=font(9), anchor='w', justify='left',
-                 wraplength=max(240, self.winfo_width() - 120)).pack(anchor='w', pady=(2, 8))
-        self.chain_box = ttk.Combobox(body, textvariable=self.chain_choice,
-                                      values=[''] + [s.key for s in self.server_list], state='readonly')
-        self.chain_box.pack(fill='x')
-        self.catalog_entry = self.field(body, 'Каталог серверов (HTTPS)', self.catalog_url,
-                                        'https://<проект>.supabase.co/rest/v1/tw1gss_servers?select=*')
-        self.catalog_entry.bind('<KeyRelease>', self.settings_changed)
-        self.refresh_button = RoundButton(body, 'Обновить каталог', self.refresh_catalog, kind='ghost', height=38)
-        self.refresh_button.pack(anchor='w', pady=(4, 0))
-
-        card = Card(holder)
-        card.pack(fill='x', pady=(0, 12))
-        body = card.body
-        tk.Label(body, text='Интерфейс', bg=SURFACE, fg=TEXT, font=font(12, 'bold')).pack(anchor='w')
-        language_row = tk.Frame(body, bg=SURFACE)
-        language_row.pack(fill='x', pady=(8, 0))
-        tk.Label(language_row, text='Язык', bg=SURFACE, fg=MUTED, font=font(9)).pack(side='left')
-        box = ttk.Combobox(language_row, textvariable=self.language_choice, values=list(i18n.LANGUAGES),
-                           state='readonly', width=16)
-        box.pack(side='right')
-        box.bind('<<ComboboxSelected>>', self.settings_changed)
-        self.preset_box = ttk.Combobox(body, textvariable=self.preset, values=list(PROFILES), state='readonly')
-        self.preset_box.pack(fill='x', pady=(10, 0))
-        self.server_box = ttk.Combobox(body, textvariable=self.server_choice, values=list(self.server_map),
-                                       state='readonly')
-        self.server_box.pack(fill='x', pady=(8, 0))
-        motion_row = tk.Frame(body, bg=SURFACE)
-        motion_row.pack(fill='x', pady=(12, 0))
-        motion_texts = tk.Frame(motion_row, bg=SURFACE)
-        motion_texts.pack(side='left', fill='x', expand=True)
-        tk.Label(motion_texts, text='Анимации', bg=SURFACE, fg=TEXT, font=font(11, 'bold')).pack(anchor='w')
-        tk.Label(motion_texts, text='Плавное появление страниц и выезд панели.',
-                 bg=SURFACE, fg=MUTED, font=font(9), anchor='w',
-                 justify='left').pack(anchor='w')
-        self.motion_var = tk.BooleanVar(value=self.motion)
-        Switch(motion_row, self.motion_var, command=self.on_motion).pack(side='right')
-        quiet_row = tk.Frame(body, bg=SURFACE)
-        quiet_row.pack(fill='x', pady=(10, 0))
-        quiet_texts = tk.Frame(quiet_row, bg=SURFACE)
-        quiet_texts.pack(side='left', fill='x', expand=True)
-        tk.Label(quiet_texts, text='Тихий режим', bg=SURFACE, fg=TEXT, font=font(11, 'bold')).pack(anchor='w')
-        tk.Label(quiet_texts, text='Без звуков и лишних подсказок.', bg=SURFACE, fg=MUTED,
-                 font=font(9), anchor='w').pack(anchor='w')
-        self.quiet_var = tk.BooleanVar(value=self.quiet)
-        Switch(quiet_row, self.quiet_var, command=self.on_quiet).pack(side='right')
-
-    def on_quiet(self):
-        self.quiet = bool(self.quiet_var.get())
-        self.save_preferences()
-
-    def on_motion(self):
-        self.motion = bool(self.motion_var.get())
-        self.save_preferences()
-
-    def on_mode(self, value):
-        self.preset.set(dict(SIMPLE_PROFILES).get(value, 'TCP + TLS'))
-        if getattr(self, 'preset_note', None) is not None:
-            try:
-                self.preset_note.config(text=PROFILE_DESCRIPTIONS.get(self.preset.get(), ''))
-            except tk.TclError:
-                pass
-        self.settings_changed()
-
-    # ------------------------------------------------------------------ help
-    def build_help(self, parent):
-        self.heading(parent, 'Подключение по DPI', 'Прокси не меняет системные настройки сам — это шаг за шагом.')
-        steps = [
-            ('1', 'Запустите подключение', 'На главной нажмите круглую кнопку — она станет «Подключено», '
-                                           'а адрес появится ниже.'),
-            ('2', 'Откройте настройки браузера', 'Firefox: Настройки → Основные → Настройки сети → Настроить.'),
-            ('3', 'Укажите SOCKS5', f'Хост 127.0.0.1, порт {self.port.get() or "1080"}, выберите SOCKS v5 '
-                                   'и включите «DNS через SOCKS v5».'),
-            ('4', 'Проверьте сайт', 'Кнопка «Проверить сайт» покажет HTTPS-ответ и проверенный сертификат.'),
-        ]
-        card = Card(parent)
-        card.pack(fill='x', pady=(0, 12))
-        body = card.body
-        for number, title, text in steps:
-            row = tk.Frame(body, bg=SURFACE)
-            row.pack(fill='x', pady=6)
-            badge = tk.Canvas(row, width=34, height=34, bg=SURFACE, highlightthickness=0)
-            badge.pack(side='left', anchor='n')
-            badge.create_oval(1, 1, 33, 33, fill=mix(SURFACE, ACCENT_DEEP, .5), outline=BORDER_SOFT)
-            badge.create_text(17, 17, text=number, fill=ACCENT2, font=font(10, 'bold'))
-            texts = tk.Frame(row, bg=SURFACE)
-            texts.pack(side='left', fill='x', expand=True, padx=(10, 0))
-            tk.Label(texts, text=title, bg=SURFACE, fg=TEXT, font=font(11, 'bold'), anchor='w').pack(anchor='w')
-            tk.Label(texts, text=text, bg=SURFACE, fg=MUTED, font=font(9), anchor='w', justify='left',
-                     wraplength=max(220, self.winfo_width() - 200)).pack(anchor='w')
-        copy_row = tk.Frame(body, bg=SURFACE)
-        copy_row.pack(fill='x', pady=(10, 0))
-        tk.Label(copy_row, textvariable=self.address, bg=SURFACE, fg=ACCENT2,
-                 font=font(11, 'bold')).pack(side='left')
-        self.copy_help_button = RoundButton(copy_row, 'Копировать', self.copy_address, kind='ghost', height=36)
-        self.copy_help_button.pack(side='right')
-
-        card = Card(parent)
-        card.pack(fill='x', pady=(0, 12))
-        body = card.body
-        tk.Label(body, text='Отдельное окно Brave', bg=SURFACE, fg=TEXT, font=font(12, 'bold')).pack(anchor='w')
-        tk.Label(body, text='Команда открывает отдельный профиль с прокси, не трогая закладки.',
-                 bg=SURFACE, fg=MUTED, font=font(9), anchor='w', justify='left',
-                 wraplength=max(240, self.winfo_width() - 120)).pack(anchor='w', pady=(2, 8))
-        self.brave_button = RoundButton(body, 'Скопировать команду', self.copy_brave, kind='ghost', height=38)
-        self.brave_button.pack(anchor='w')
-
-        card = Card(parent)
-        card.pack(fill='x')
-        body = card.body
-        tk.Label(body, text='Что важно знать', bg=SURFACE, fg=TEXT, font=font(12, 'bold')).pack(anchor='w')
-        for line in ('Стратегии DPI работают для TCP; UDP и QUIC приложение браузера может обходить прокси.',
-                     'Прокси доступен только локально и без пароля.',
-                     'Это не средство анонимности: IP скрывает только выбранный сервер.'):
-            tk.Label(body, text='•  ' + line, bg=SURFACE, fg=MUTED, font=font(9), anchor='w',
-                     justify='left', wraplength=max(240, self.winfo_width() - 120)).pack(anchor='w', pady=2)
-        self.refresh_help()
-
-    def refresh_help(self):
-        if getattr(self, 'copy_help_button', None) is not None:
-            try:
-                state = 'normal' if self.ready else 'disabled'
-                self.copy_help_button.configure(state=state)
-                self.brave_button.configure(state='normal' if self.ready and sys.platform == 'win32' else 'disabled')
-            except tk.TclError:
-                pass
-
-    # --------------------------------------------------------------- helpers
-    def toast_tone(self, message, tone='info'):
-        if getattr(self, 'quiet', False) and tone != 'warn':
-            return
-        if getattr(self, 'toast', None) is not None:
-            self.toast.show(message, tone)
-            self.toast.pack(fill='x', padx=10, pady=(2, 0), before=self.content)
-            self.after(6000, self.clear_toast)
-
-    def clear_toast(self):
-        if getattr(self, 'toast', None) is not None and self.toast.message:
-            self.toast.pack_forget()
-
-    def server_labels(self):
-        labels = ['Не выбран']
-        self.server_map = {'Не выбран': ''}
-        for server in self.server_list:
-            label = server.label()
-            if label in self.server_map:
-                label = f'{label} ({server.key})'
-            self.server_map[label] = server.key
-            labels.append(label)
-        return labels
-
-    def selected_server(self, variable):
-        value = str(variable.get() or '')
-        if not value:
-            return None
-        return server_catalog.find(self.server_list, value)
-
-    def uptime_text(self):
-        if not self.ready or not self.connected_at:
-            return '—'
-        seconds = int(time.monotonic() - self.connected_at)
-        return f'{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}'
-
-    def speed_tick(self):
-        """Measure live throughput through the route every second while online."""
-        if self.ready and self.proxy is not None:
-            counters = getattr(self.proxy, 'bytes_sent', 0), getattr(self.proxy, 'bytes_received', 0)
-            previous = getattr(self, '_last_counters', None)
-            self._last_counters = counters
-            if previous is not None:
-                delta = max(0, (counters[0] + counters[1]) - (previous[0] + previous[1]))
-                self.speed_value = delta / 1024.0
-                self.speed_peak = max(self.speed_peak, self.speed_value)
-                self.island.push_speed(self.speed_value)
-        else:
-            self._last_counters = None
-            if self.speed_value:
-                self.speed_value = 0.0
-        self.island.set_state(uptime=self.uptime_text(), speed=self.island._format_speed(self.speed_value))
-        self.island.tick()
-        if getattr(self, 'power', None) is not None:
-            try:
-                self.power.tick()
-            except tk.TclError:
-                pass
-        try:
-            self.refresh_home()
-        except tk.TclError:
-            pass
-        self.after(1000, self.speed_tick)
-
-    speed_tick_alive = True
-
-    def copy_text(self, text):
-        try:
-            self.clipboard_clear()
-            self.clipboard_append(text)
-            self.update_idletasks()
-        except tk.TclError as exc:
-            messagebox.showerror('Не удалось скопировать', str(exc), parent=self)
-            return False
-        return True
-
-    def copy_address(self):
-        if self.ready and self.copy_text(f'{HOST}:{self.active_port}'):
-            self.toast_tone('Адрес скопирован', 'ok')
-
-    def copy_brave(self):
-        if self.ready and self.copy_text(brave_command(self.active_port)):
-            self.toast_tone('Команда для Brave скопирована', 'ok')
-        elif not self.ready:
-            self.toast_tone('Сначала подключитесь', 'warn')
-
-    # ---------------------------------------------------------------- proxy
-    def toggle_proxy(self):
-        if self.pending_proxy is not None:
-            return
-        if self.proxy is not None:
-            self.stop_proxy()
-        else:
-            self.start_proxy()
-
-    def profile_text(self, preset):
-        server = self.selected_server(self.server_choice)
-        if server is None:
-            return f'{preset} · напрямую'
-        country = server.country or server.city or server.name
-        return f'{preset} · через {country}'
-
-    def build_policy_and_chain(self, values):
-        """Turn the UI into a routing policy plus the relay chain.
-
-        Selecting a server means "send traffic through it". Hosts in the
-        allowlist always stay direct, which is exactly what the whitelist
-        bypass mode needs; with an empty allowlist every destination is
-        relayed, so a plain "connect to my VPS" works without extra switches.
-        """
-        upstreams = []
-        for variable in (self.server_choice, self.chain_choice):
-            server = self.selected_server(variable)
-            if server is None:
-                continue
-            secrets = self.server_secrets.get(server.key)
-            if secrets:
-                server = server_catalog.Server({**server.to_dict(), 'username': secrets[0],
-                                                'password': secrets[1]})
-            if server.key in {s.key for s in upstreams}:
-                continue
-            upstreams.append(server)
-        policy = WhitelistPolicy.from_settings(values)
-        if upstreams:
-            policy = WhitelistPolicy(policy.whitelist, policy.blocked, default=RELAY)
-        elif policy.default == RELAY:
-            raise ValueError('Включён обход белых списков, но сервер не выбран.')
-        return policy, [server.to_upstream() for server in upstreams]
-
-    def start_proxy(self):
-        if self.proxy is not None or self.pending_proxy is not None:
-            return
-        values = self.settings_values()
-        try:
-            port = parse_port(values['port'])
-            if values['preset'] not in PROFILES:
-                raise ValueError('Выберите стратегию.')
-            policy, chain = self.build_policy_and_chain(values)
-            save_settings(values)
-            self.saved_settings = values
-            proxy = ProxyServer(port, values['preset'], policy=policy, chain=chain)
-        except (ValueError, OSError, TimeoutError, RuntimeError, RuleError) as exc:
-            self.toast_tone(start_error_message(exc, values['port']), 'warn')
-            messagebox.showerror('Не удалось подключиться', start_error_message(exc, values['port']), parent=self)
-            return
-        self.pending_proxy = proxy
-        self.status.set('Подключаемся…')
-        self.status_hint.set('Запускаем локальный прокси и проверяем сервер.')
-        self.island.set_state(**self.island_state())
-        self.refresh_home()
-
-        def work():
-            error = None
-            try:
-                proxy.start()
-            except Exception as exc:  # surfaced through the queue, never swallowed
-                error = exc
-            if self.closing.is_set():
-                proxy.stop()
-            else:
-                self.start_results.put((proxy, values, port, error))
-        threading.Thread(target=work, daemon=True).start()
-
-    def finish_start(self, proxy, values, port, error):
-        if self.pending_proxy is not proxy:
-            proxy.stop()
-            return
-        self.pending_proxy = None
-        if error is not None:
-            self.status.set('Не подключено')
-            self.status_hint.set('Проверьте порт и сервер, затем попробуйте снова.')
-            self.island.set_state(**self.island_state())
-            self.refresh_home()
-            messagebox.showerror('Не удалось подключиться', start_error_message(error, port), parent=self)
-            return
-        self.proxy = proxy
-        self.active_port = port
-        self.active_preset = values['preset']
-        self.connected_at = time.monotonic()
-        self.generation += 1
-        self.ready = True
-        self.address.set(f'{HOST}:{port}')
-        self.profile_display.set(self.profile_text(values['preset']))
-        self.island.set_state(**self.island_state())
-        self.status.set('Подключено')
-        self.status_hint.set('Адрес для браузера готов — можно открывать сайты.')
-        self.refresh_home()
-        self.refresh_help()
-        self.toast_tone(f'Подключено · {HOST}:{port}', 'ok')
-
-    def stop_proxy(self):
-        proxy, self.proxy = self.proxy, None
-        self.ready = False
-        self.active_port = None
-        self.active_preset = None
-        self.connected_at = None
-        self.generation += 1
-        self.speed_value = 0.0
         self._last_counters = None
-        if proxy:
-            proxy.stop()
-        self.address.set('Нет активного адреса')
-        self.profile_display.set('Не запущен')
-        self.status.set('Не подключено')
-        self.status_hint.set('Нажмите круглую кнопку, чтобы подключиться.')
-        self.island.set_state(**self.island_state())
-        self.refresh_home()
-        self.refresh_help()
-        self.toast_tone('Отключено', 'info')
+        self.checking = False
+        self.result = 'Проверка сайта покажет, работает ли маршрут.'
+        self.generation = 0
+        self.server_list = server_catalog.load_local()
+        self.catalog_status = 'Каталог: локальные серверы'
+        self.catalog_busy = False
+        self.update_status = 'Проверяем обновления…'
+        self.settings = load_settings()
+        self.server_secrets = {}
+        self.download_progress = 0.0
+        self.download_message = ''
+        self.downloading = False
+        self.ui_prefs = twigs_state.load()
 
-    # ------------------------------------------------------------ settings io
-    def settings_values(self):
-        return {'port': self.port.get().strip(), 'preset': self.preset.get(), 'url': self.url.get().strip(),
-                'language': i18n.LANGUAGES.get(self.language_choice.get(), 'ru'),
-                'whitelist_enabled': bool(self.whitelist_enabled.get()),
-                'whitelist_hosts': self.whitelist_hosts.get().strip(),
-                'blocked_hosts': self.blocked_hosts.get().strip(),
-                'catalog_url': self.catalog_url.get().strip(),
-                'server': str(self.server_choice.get() or ''),
-                'chain': str(self.chain_choice.get() or '')}
+    # -- settings --------------------------------------------------------
+    @property
+    def catalog_url(self):
+        return self.settings.get('catalog_url') or (
+            DEFAULT_CATALOG if not self.settings.get('catalog_seen') else '')
 
-    def settings_changed(self, *args):
-        if getattr(self, 'preset_note', None) is not None:
+    def public_settings(self):
+        values = dict(self.settings)
+        if not values.get('catalog_url'):
+            values['catalog_url'] = self.catalog_url
+        values['catalog_default'] = bool(self.catalog_url and not self.settings.get('catalog_url'))
+        return values
+
+    def save(self, changes):
+        merged = dict(self.settings)
+        for key, value in (changes or {}).items():
+            if key in DEFAULTS:
+                merged[key] = value
+        try:
+            merged['port'] = str(parse_port(merged.get('port', DEFAULTS['port'])))
+        except ValueError as exc:
+            raise ApiError(str(exc))
+        if merged.get('preset') not in PROFILES:
+            raise ApiError('Выберите стратегию из списка.')
+        if merged.get('language') not in ('ru', 'en'):
+            raise ApiError('Неизвестный язык интерфейса.')
+        save_settings(merged)
+        self.settings = load_settings()
+        prefs = dict(self.ui_prefs)
+        for key in ('motion', 'quiet'):
+            if key in (changes or {}) and isinstance(changes[key], bool):
+                prefs[key] = changes[key]
+        if prefs != self.ui_prefs:
             try:
-                self.preset_note.config(text=PROFILE_DESCRIPTIONS.get(self.preset.get(), ''))
-            except tk.TclError:
+                twigs_state.save(prefs)
+            except OSError:
                 pass
+            self.ui_prefs = prefs
+        self.catalog_status = 'Настройки сохранены'
+        return self.public_settings()
+
+    # -- servers ---------------------------------------------------------
+    def selected_server(self):
+        key = str(self.settings.get('server') or '')
+        return server_catalog.find(self.server_list, key) if key else None
+
+    def select_server(self, key):
+        self.settings['server'] = str(key or '')
+        save_settings(self.settings)
+        self.settings = load_settings()
+        return self.selected_server().label() if self.selected_server() else ''
+
+    def add_server(self, payload):
         try:
-            current = self.settings_values()
-        except tk.TclError:
-            return
-        changed = any(current[key] != self.saved_settings.get(key) for key in current)
-        if getattr(self, 'update_status', None) is not None:
-            self.update_status.set('Есть несохранённые изменения.' if changed else 'Всё сохранено.')
-
-    def save_clicked(self):
+            server = server_catalog.Server(payload or {})
+            server.to_upstream()
+        except (ValueError, RuleError) as exc:
+            raise ApiError(str(exc))
+        merged = [s for s in self.server_list if s.key != server.key] + [server]
         try:
-            values = self.settings_values()
-            if values['preset'] not in PROFILES:
-                raise ValueError('Выберите стратегию из списка.')
-            save_settings(values)
-        except (ValueError, OSError) as exc:
-            messagebox.showerror('Не удалось сохранить настройки', str(exc), parent=self)
-            return False
-        self.saved_settings = values
-        self.toast_tone('Настройки сохранены', 'ok')
-        return True
+            server_catalog.save_local([s.to_dict() for s in merged])
+        except OSError as exc:
+            raise ApiError(f'Не удалось сохранить список: {exc}', 500)
+        self.server_list = merged
+        if server.username or server.password:
+            self.server_secrets[server.key] = (server.username, server.password)
+        self.select_server(server.key)
+        self.catalog_status = f'Добавлен {server.label()}'
+        return {'key': server.key, 'label': server.label()}
 
-    def lock_settings(self, locked):
-        return  # the new interface keeps inputs editable; the proxy locks its own port
-
-    # ------------------------------------------------------------- catalog
-    def check_updates(self):
-        def work():
-            try:
-                release = updater.check_for_update(updater.current_version())
-                message = ('У вас последняя версия.' if release is None else
-                           f'Доступна версия {release["version"]} — скачайте её на странице выпуска.')
-            except updater.UpdateError:
-                message = 'Проверить обновления не удалось (нет доступа к GitHub).'
-            self.results.put(('update', (release, message)))
-        threading.Thread(target=work, daemon=True).start()
-
-    def finish_update_check(self, release, message):
-        self.update_status.set(message)
+    def delete_server(self, key):
+        before = len(self.server_list)
+        self.server_list = [s for s in self.server_list if s.key != str(key)]
+        if len(self.server_list) == before:
+            raise ApiError('Такого сервера нет в списке.')
+        server_catalog.save_local([s.to_dict() for s in self.server_list])
+        if self.settings.get('server') == key:
+            self.select_server('')
+        return {'removed': key}
 
     def refresh_catalog(self):
-        if self.catalog_busy:
-            return
-        url = self.catalog_url.get().strip()
-        self.catalog_status.set('Обновляем каталог…')
-        self.catalog_busy = True
+        """Fetch the HTTPS catalogue in a background thread; the UI polls /api/state."""
+        with self.lock:
+            if self.catalog_busy:
+                return {'busy': True}
+            self.catalog_busy = True
+            url = self.catalog_url
+            self.catalog_status = 'Обновляем каталог…'
 
         def work():
             try:
@@ -1007,216 +204,505 @@ class App(tk.Tk):
                     found = server_catalog.fetch(url)
                     merged = {s.key: s for s in self.server_list}
                     merged.update({s.key: s for s in found})
-                    server_catalog.save_local(list(merged.values()))
-                    result = (list(merged.values()), f'{len(found)} серверов из каталога · всего {len(merged)}')
+                    server_catalog.save_local([s.to_dict() for s in merged.values()])
+                    self.server_list = list(merged.values())
+                    message = f'{len(found)} серверов из каталога · всего {len(self.server_list)}'
+                    if not self.settings.get('catalog_seen'):
+                        self.settings['catalog_seen'] = True
+                        save_settings({**self.settings, 'catalog_seen': True})
+                        self.settings = load_settings()
                 else:
-                    result = (server_catalog.load_local(), 'Адрес каталога не задан')
+                    message = 'Адрес каталога не задан'
             except (OSError, ValueError, RuleError) as exc:
-                result = (None, 'Не удалось обновить: ' + str(exc))
-            self.results.put(('catalog', result))
-        threading.Thread(target=work, daemon=True).start()
+                message = 'Не удалось обновить: ' + str(exc)
+            with self.lock:
+                self.catalog_busy = False
+                self.catalog_status = message
+        threading.Thread(target=work, name='tw1gss-catalog', daemon=True).start()
+        return {'busy': True}
 
-    def finish_catalog(self, servers, message):
-        self.catalog_busy = False
-        if servers is not None and not self.saved_settings.get('catalog_seen'):
-            # Remember that the built-in test catalogue has been fetched once, so
-            # a cleared field stays cleared.
-            self.saved_settings['catalog_seen'] = True
+    # -- proxy -----------------------------------------------------------
+    def build_policy_and_chain(self, values):
+        policy = WhitelistPolicy.from_settings(values)
+        upstreams = []
+        server = server_catalog.find(self.server_list, str(values.get('server') or ''))
+        chain = server_catalog.find(self.server_list, str(values.get('chain') or ''))
+        if server is not None:
+            upstreams.append(self._with_secrets(server))
+        if chain is not None and (server is None or chain.key != server.key):
+            upstreams.append(self._with_secrets(chain))
+        if upstreams:
+            policy = WhitelistPolicy(policy.whitelist, policy.blocked, default=RELAY)
+        elif policy.default == RELAY:
+            raise ApiError('Включён обход белых списков, но сервер не выбран.')
+        return policy, [s.to_upstream() for s in upstreams]
+
+    def _with_secrets(self, server):
+        secrets = self.server_secrets.get(server.key)
+        if not secrets:
+            return server
+        return server_catalog.Server({**server.to_dict(), 'username': secrets[0],
+                                      'password': secrets[1]})
+
+    def start(self):
+        with self.lock:
+            if self.proxy is not None or self.pending_proxy is not None:
+                return {'already': True}
+            values = dict(self.settings)
+            port = parse_port(values['port'])
+            if values['preset'] not in PROFILES:
+                raise ApiError('Выберите стратегию.')
+            policy, chain = self.build_policy_and_chain(values)
+            save_settings(values)
+            proxy = ProxyServer(port, values['preset'], policy=policy, chain=chain)
+            self.pending_proxy = proxy
+            self.active_preset = values['preset']
+
+        def work():
+            error = None
             try:
-                save_settings({**self.settings_values(), 'catalog_seen': True,
-                               'catalog_url': self.catalog_url.get().strip()})
-            except (ValueError, OSError):
-                pass
-        if servers is not None:
-            self.server_list = servers
-            self.server_labels()
-            if self.page_key == 'servers' and self.current_page is not None:
-                self.show_page('servers', force=True)
-        self.catalog_status.set(message)
-        self.toast_tone(message, 'ok' if servers is not None else 'warn')
+                proxy.start()
+            except Exception as exc:                     # surfaced to the UI
+                error = exc
+            with self.lock:
+                if self.pending_proxy is not proxy:
+                    proxy.stop()
+                    return
+                self.pending_proxy = None
+                if error is not None:
+                    raise_error = start_error_message(error, port)
+                    self.status_error = raise_error
+                    self.catalog_status = 'Подключиться не удалось'
+                    self.last_error = raise_error
+                    return
+                self.proxy = proxy
+                self.ready = True
+                self.active_port = port
+                self.connected_at = time.monotonic()
+                self.generation += 1
+                self.last_error = ''
+        threading.Thread(target=work, name='tw1gss-start', daemon=True).start()
+        return {'starting': True}
 
-    def add_server_dialog(self):
-        dialog = tk.Toplevel(self)
-        dialog.title('Свой сервер')
-        dialog.configure(bg=BG)
-        dialog.geometry('420x470')
-        dialog.transient(self)
-        shell = Card(dialog, bg=BG)
-        shell.pack(fill='both', expand=True, padx=14, pady=14)
-        body = shell.body
-        tk.Label(body, text='Добавить сервер', bg=SURFACE, fg=TEXT, font=font(15, 'bold')).pack(anchor='w')
-        tk.Label(body, text='Пароль хранится только в памяти сессии.', bg=SURFACE, fg=DIM,
-                 font=font(8)).pack(anchor='w', pady=(2, 8))
-        fields = {}
-        for key, title, hint, secret in (('name', 'Название', 'Мой VPS', False),
-                                         ('country', 'Страна', 'DE', False),
-                                         ('city', 'Город', 'Frankfurt', False),
-                                         ('host', 'Адрес или IP', '', False),
-                                         ('port', 'Порт SOCKS5', '1080', False),
-                                         ('username', 'Логин', '', False),
-                                         ('password', 'Пароль', '', True)):
-            variable = tk.StringVar(value=hint)
-            entry = self.field(body, title, variable, show='•' if secret else None)
-            fields[key] = variable
-        def save():
-            try:
-                server = server_catalog.Server({key: variable.get() for key, variable in fields.items()})
-                server.to_upstream()
-            except (ValueError, RuleError) as exc:
-                messagebox.showerror('Проверьте данные', str(exc), parent=dialog)
-                return
-            self.server_list = [s for s in self.server_list if s.key != server.key] + [server]
-            try:
-                server_catalog.save_local([s.to_dict() for s in self.server_list])
-            except OSError as exc:
-                messagebox.showerror('Не удалось сохранить каталог', str(exc), parent=dialog)
-                return
-            self.server_secrets[server.key] = (server.username, server.password)
-            self.server_labels()
-            self.server_choice.set(server.key)
-            self.settings_changed()
-            if getattr(self, 'island', None) is not None:
-                self.island.set_state(**self.island_state())
-                self.island.set_servers(self.server_list)
-            if self.page_key == 'servers' and self.current_page is not None:
-                self.show_page('servers', force=True)
-            self.toast_tone(f'Добавлен {server.label()}', 'ok')
-            dialog.destroy()
-        RoundButton(body, 'Сохранить сервер', save, height=44).pack(fill='x', pady=(8, 0))
+    def stop(self):
+        with self.lock:
+            proxy, self.proxy = self.proxy, None
+            self.ready = False
+            self.active_port = None
+            self.connected_at = None
+            self.speed_value = 0.0
+            self._last_counters = None
+            self.generation += 1
+        if proxy:
+            proxy.stop()
+        return {'stopped': True}
 
-    # ------------------------------------------------------------- polling
-    def poll(self):
-        try:
-            while True:
-                item = self.results.get_nowait()
-                kind = item[0]
-                if kind == 'catalog':
-                    self.finish_catalog(*item[1])
-                    continue
-                if kind == 'update':
-                    self.finish_update_check(*item[1])
-                    continue
-                if kind == 'toast':
-                    self.toast_tone(*item[1])
-                    continue
-                generation, success, result = item
-                self.checking = False
-                if generation == self.generation:
-                    self.result.set(result)
-        except queue.Empty:
-            pass
-        try:
-            while True:
-                self.finish_start(*self.start_results.get_nowait())
-        except queue.Empty:
-            pass
-        if self.proxy and not self.proxy.is_alive():
-            error = self.proxy.error
-            self.stop_proxy()
-            self.status.set('Соединение прервано')
-            self.status_hint.set(f'Ошибка ядра: {error}' if error else 'Ядро неожиданно остановилось.')
-            self.toast_tone('Соединение прервано. Проверьте сервер.', 'warn')
-        self.after(200, self.poll)
+    def toggle(self):
+        return self.stop() if (self.ready or self.proxy) else self.start()
 
-    def check(self):
-        if not self.ready or self.checking:
-            self.toast_tone('Сначала подключитесь.', 'warn')
-            return
-        self.checking = True
-        self.result.set('Проверяем через маршрут…')
-        url, generation, port = self.url.get(), self.generation, self.active_port
+    def tick(self):
+        """One-second housekeeping: speed, uptime, dead proxies, dead updates."""
+        with self.lock:
+            proxy = self.proxy
+            if self.ready and proxy is not None:
+                counters = (getattr(proxy, 'bytes_sent', 0), getattr(proxy, 'bytes_received', 0))
+                previous = self._last_counters
+                self._last_counters = counters
+                if previous is not None:
+                    delta = max(0, (counters[0] + counters[1]) - (previous[0] + previous[1]))
+                    self.speed_value = delta / 1024.0
+                    self.speed_peak = max(self.speed_peak, self.speed_value)
+                if not proxy.is_alive():
+                    self.last_error = f'Соединение прервано: {proxy.error or "ядро остановилось"}'
+                    self.stop()
+
+    def uptime(self):
+        if not self.ready or not self.connected_at:
+            return '—'
+        seconds = int(time.monotonic() - self.connected_at)
+        return f'{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}'
+
+    # -- website check ---------------------------------------------------
+    def check(self, url=None):
+        if not self.ready or self.active_port is None:
+            raise ApiError('Сначала подключитесь.')
+        with self.lock:
+            if self.checking:
+                return {'checking': True}
+            self.checking = True
+            self.result = 'Проверяем через маршрут…'
+            target, generation, port = (url or self.settings.get('url')), self.generation, self.active_port
 
         def run():
             try:
-                status, reason = check_https(url, proxy_port=port)
+                status, reason = check_https(target, proxy_port=port)
                 text = f'Ответ {status} {reason}. Откройте сайт в браузере, чтобы убедиться.'
                 ok = True
-            except (OSError, ValueError, UnicodeError, http.client.HTTPException) as exc:
-                text, ok = check_error_message(exc), False
-            self.results.put((generation, ok, text))
-        threading.Thread(target=run, daemon=True).start()
+            except (OSError, ValueError, RuntimeError, http.client.HTTPException) as exc:
+                text = check_error_message(exc)
+                ok = False
+            with self.lock:
+                self.checking = False
+                if generation == self.generation:
+                    self.result = text
+                self.last_check_ok = ok
+        threading.Thread(target=run, name='tw1gss-check', daemon=True).start()
+        return {'checking': True}
 
-    # --------------------------------------------------------- preferences
-    def save_preferences(self):
-        """Persist the two real toggles; everything else stays in settings."""
-        state = twigs_state.load()
-        state.update({'quiet': self.quiet, 'motion': self.motion, 'terms_seen': self.terms_seen})
+    # -- updates ---------------------------------------------------------
+    def check_updates(self):
+        def work():
+            try:
+                release = updater.check_for_update(updater.current_version())
+                message = ('У вас последняя версия.' if release is None else
+                           f'Доступна версия {release["version"]}')
+                self.update_available = release
+            except updater.UpdateError:
+                message = 'Проверить обновления не удалось (нет доступа к GitHub).'
+                self.update_available = None
+            self.update_status = message
+        threading.Thread(target=work, name='tw1gss-update', daemon=True).start()
+
+    def download_update(self):
+        release = getattr(self, 'update_available', None)
+        if not release:
+            raise ApiError('Сначала проверьте обновления.')
+        if self.downloading:
+            return {'busy': True}
+        self.downloading = True
+        self.download_progress = 0.0
+        self.download_message = 'Скачиваем…'
+
+        def progress(done, total):
+            self.download_progress = (done / total) if total else 0.0
+            self.download_message = f'Скачано {done / 1048576:.1f} МБ' + (
+                f' из {total / 1048576:.1f} МБ' if total else '')
+
+        def work():
+            try:
+                asset = release.get('asset')
+                if not asset or not asset.get('url'):
+                    raise ApiError('Для вашей платформы не нашлось файла обновления.')
+                target = Path(self.settings.get('download_dir') or
+                              Path.home() / 'Downloads') / asset['name']
+                target.parent.mkdir(parents=True, exist_ok=True)
+                updater.download(asset['url'], target, progress=progress)
+                self.download_message = f'Готово: {target}'
+                self.download_progress = 1.0
+            except Exception as exc:                       # network, disk, checksum
+                self.download_message = f'Не удалось скачать: {exc}'
+                self.download_progress = 0.0
+            finally:
+                self.downloading = False
+        threading.Thread(target=work, name='tw1gss-download', daemon=True).start()
+        return {'busy': True}
+
+    # -- snapshot for the interface --------------------------------------
+    def state(self):
+        with self.lock:
+            server = self.selected_server()
+            chain = server_catalog.find(self.server_list, str(self.settings.get('chain') or ''))
+            online = self.ready
+            return {
+                'api': API_VERSION,
+                'status': 'on' if online else ('connecting' if self.pending_proxy else 'off'),
+                'ready': online,
+                'port': self.active_port or self.settings.get('port'),
+                'address': f'{HOST}:{self.active_port}' if online else '',
+                'uptime': self.uptime(),
+                'speed': round(self.speed_value, 1),
+                'speed_peak': round(self.speed_peak, 1),
+                'server': ({'key': server.key, 'label': server.label(), 'country': server.country,
+                            'city': server.city, 'host': server.host, 'port': server.port}
+                           if server else None),
+                'chain': ({'key': chain.key, 'label': chain.label()} if chain else None),
+                'servers': [{'key': s.key, 'label': s.label(), 'country': s.country,
+                             'city': s.city, 'host': s.host, 'port': s.port,
+                             'own': not bool(s.extra.get('kind') == 'test')} for s in self.server_list],
+                'settings': self.public_settings(),
+                'motion': self.ui_prefs.get('motion', True),
+                'quiet': self.ui_prefs.get('quiet', False),
+                'profiles': list(PROFILES),
+                'presets': {'Авто': 'TCP + TLS', 'Прокси': 'Без обхода'},
+                'languages': i18n.LANGUAGES,
+                'catalog_status': self.catalog_status,
+                'catalog_busy': self.catalog_busy,
+                'result': self.result,
+                'checking': self.checking,
+                'update_status': self.update_status,
+                'update_available': (getattr(self, 'update_available', None) or {}).get('version'),
+                'download': {'busy': self.downloading, 'progress': round(self.download_progress, 3),
+                             'message': self.download_message},
+                'error': getattr(self, 'last_error', ''),
+                'version': updater.current_version(),
+                'platform': sys.platform,
+                'brave': brave_command(self.active_port) if (online and sys.platform == 'win32') else '',
+                'integrity': (integrity.verify_manifest(Path(sys.executable).parent)
+                              if integrity.packaged() else {'ok': True, 'manifest': False}),
+            }
+
+
+class Handler(BaseHTTPRequestHandler):
+    """Serves ``ui/`` and the JSON API. Never binds anything but 127.0.0.1."""
+
+    server_version = 'Tw1gss'
+    engine = None
+
+    def log_message(self, fmt, *args):        # keep the console quiet
+        pass
+
+    # -- helpers ---------------------------------------------------------
+    def _send(self, status, body=b'', content_type='application/json', extra=None):
+        self.send_response(status)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _json(self, payload, status=200):
+        self._send(status, json.dumps(payload, ensure_ascii=False).encode('utf-8'))
+
+    def _error(self, message, status=400):
+        self._json({'ok': False, 'error': message}, status)
+
+    def _body(self):
+        length = int(self.headers.get('Content-Length') or 0)
+        if length <= 0:
+            return {}
+        if length > 64 * 1024:
+            raise ApiError('Слишком большой запрос.', 413)
+        raw = self.rfile.read(length)
         try:
-            twigs_state.save(state)
-        except OSError:
-            pass
+            data = json.loads(raw.decode('utf-8'))
+        except (ValueError, UnicodeError):
+            raise ApiError('Ожидался JSON.')
+        if not isinstance(data, dict):
+            raise ApiError('Ожидался объект JSON.')
+        return data
 
-    # ------------------------------------------------------------- life cycle
-    def show_terms(self):
-        if self.terms_seen:
+    def _guard(self):
+        """Only the interface page itself may call the API.
+
+        Three cheap checks stop a random website from driving the proxy: the
+        custom header cannot be sent cross-site without a CORS preflight (which
+        this server never approves), the Origin must match our own host, and the
+        page must run on the same port. The proxy has no password, so a request
+        from an outside site must never be obeyed.
+        """
+        if self.headers.get('X-Tw1gss') != '1':
+            raise ApiError('Нет заголовка клиента Tw1gss.', 403)
+        origin = self.headers.get('Origin')
+        host = self.headers.get('Host') or ''
+        if origin and urllib.parse.urlsplit(origin).netloc != host:
+            raise ApiError('Запрос с чужого origin отклонён.', 403)
+        site = self.headers.get('Sec-Fetch-Site')
+        if site and site not in ('same-origin', 'none'):
+            raise ApiError('Запрос с другого сайта отклонён.', 403)
+
+    # -- routing ---------------------------------------------------------
+    def do_GET(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        if path.startswith('/api/'):
+            try:
+                self._guard()
+                self._json(self._api_get(path, parsed.query))
+            except ApiError as exc:
+                self._error(str(exc), exc.status)
+            except Exception as exc:                       # never leak a traceback
+                self._error(f'Внутренняя ошибка: {exc}', 500)
             return
-        window = tk.Toplevel(self)
-        window.title('Информация и правила Tw1gss')
-        window.configure(bg=BG)
-        window.geometry('640x520')
-        window.transient(self)
-        window.grab_set()
-        shell = Card(window, bg=BG)
-        shell.pack(fill='both', expand=True, padx=14, pady=14)
-        body = shell.body
-        tk.Label(body, text='Добро пожаловать в Tw1gss', bg=SURFACE, fg=TEXT, font=font(17, 'bold')).pack(anchor='w')
-        text = tk.Text(body, wrap='word', height=13, bg=SURFACE_ALT, fg=MUTED, bd=0, relief='flat',
-                       font=font(10), padx=12, pady=10, insertbackground=ACCENT)
-        text.pack(fill='both', expand=True, pady=10)
+        self._static(path)
 
-        def display(value):
-            text.config(state='normal')
-            text.delete('1.0', 'end')
-            text.insert('1.0', value)
-            text.config(state='disabled')
-        display(privacy_text.SUMMARY)
-        row = tk.Frame(body, bg=SURFACE)
-        row.pack(fill='x')
+    def do_POST(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        try:
+            self._guard()
+            payload = self._body()
+            self._json(self._api_post(parsed.path, payload))
+        except ApiError as exc:
+            self._error(str(exc), exc.status)
+        except Exception as exc:
+            self._error(f'Внутренняя ошибка: {exc}', 500)
 
-        def finish():
-            self.terms_seen = True
-            self.save_preferences()
-            window.destroy()
-        RoundButton(row, 'Полные правила', lambda: display(privacy_text.DETAILS), kind='ghost',
-                    height=40).pack(side='left')
-        RoundButton(row, 'Продолжить', finish, height=40).pack(side='right')
-        window.protocol('WM_DELETE_WINDOW', finish)
+    def _api_get(self, path, query):
+        if path == '/api/state':
+            return self.engine.state()
+        if path == '/api/ping':
+            return {'ok': True, 'api': API_VERSION}
+        raise ApiError('Неизвестный метод API.', 404)
 
-    def show_splash(self):
-        splash = tk.Toplevel(self)
-        splash.title('Tw1gss')
-        splash.configure(bg=BG)
-        splash.geometry('360x330')
-        splash.resizable(False, False)
-        canvas = tk.Canvas(splash, width=360, height=280, bg=BG, highlightthickness=0)
-        canvas.pack()
-        canvas.create_oval(110, 40, 250, 180, fill=mix(BG, ACCENT_DEEP, .35), outline=BORDER_SOFT)
-        art.shield(canvas, 180, 108, size=78, color=ACCENT2, width=2.6)
-        canvas.create_text(180, 210, text='TW1GSS', fill=TEXT, font=font(24, 'bold'))
-        canvas.create_text(180, 240, text='VPN · DPI', fill=ACCENT2, font=font(9, 'bold'))
-        done = [False]
+    def _api_post(self, path, payload):
+        engine = self.engine
+        if path == '/api/connect':
+            return engine.start()
+        if path == '/api/disconnect':
+            return engine.stop()
+        if path == '/api/toggle':
+            return engine.toggle()
+        if path == '/api/settings':
+            return {'ok': True, 'settings': engine.save(payload.get('settings') or payload)}
+        if path == '/api/server':
+            return {'ok': True, 'label': engine.select_server(payload.get('key'))}
+        if path == '/api/servers':
+            return {'ok': True, **engine.add_server(payload.get('server') or payload)}
+        if path == '/api/servers/delete':
+            return {'ok': True, **engine.delete_server(payload.get('key'))}
+        if path == '/api/catalog/refresh':
+            return engine.refresh_catalog()
+        if path == '/api/check':
+            return engine.check(payload.get('url'))
+        if path == '/api/updates/check':
+            engine.check_updates()
+            return {'ok': True}
+        if path == '/api/updates/download':
+            return engine.download_update()
+        raise ApiError('Неизвестный метод API.', 404)
 
-        def finish():
-            if done[0]:
-                return
-            done[0] = True
-            splash.destroy()
-            self.after(150, self.show_terms)
-        RoundButton(splash, 'Продолжить', finish, kind='ghost', height=38).pack(pady=6)
-        splash.protocol('WM_DELETE_WINDOW', finish)
-        if not self.motion:
-            self.after(1400, finish)
+    def _static(self, path):
+        if path in ('', '/'):
+            path = '/index.html'
+        relative = urllib.parse.unquote(path).lstrip('/')
+        if not relative or '..' in relative or relative.startswith('.'):
+            self._send(404, b'not found', 'text/plain; charset=utf-8')
+            return
+        candidate = (UI_DIR / relative).resolve()
+        try:
+            candidate.relative_to(UI_DIR.resolve())
+        except ValueError:
+            self._send(404, b'not found', 'text/plain; charset=utf-8')
+            return
+        if not candidate.is_file():
+            self._send(404, b'not found', 'text/plain; charset=utf-8')
+            return
+        content_type = mimetypes.guess_type(candidate.name)[0] or 'application/octet-stream'
+        if content_type.startswith('text/') or content_type in ('application/javascript',
+                                                                'image/svg+xml'):
+            content_type += '; charset=utf-8'
+        self._send(200, candidate.read_bytes(), content_type)
+
+
+def pick_port():
+    """A free loopback port; the interface is only reachable from this machine."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(('127.0.0.1', 0))
+        return probe.getsockname()[1]
+
+
+class App:
+    """Owns the engine, the HTTP server and whatever window shows the interface."""
+
+    def __init__(self, host='127.0.0.1', port=None):
+        integrity.prefer_packaged_python()
+        self.engine = Engine()
+        self.stop_event = threading.Event()
+        Handler.engine = self.engine
+        self.host = host or '127.0.0.1'
+        self.port = int(port) if port else pick_port()
+        self.httpd = ThreadingHTTPServer((self.host, self.port), Handler)
+        self.port = self.httpd.server_address[1]
+        self.httpd.daemon_threads = True
+        shown = '127.0.0.1' if self.host in ('0.0.0.0', '::') else self.host
+        self.url = f'http://{shown}:{self.port}/'
+        self.server_thread = threading.Thread(target=self.httpd.serve_forever, name='tw1gss-http',
+                                              daemon=True)
+        self.server_thread.start()
+        self.window = None
+        self.engine.check_updates()
+
+    def tick(self):
+        while not self.stop_event.wait(1.0):
+            try:
+                self.engine.tick()
+            except Exception:                             # the UI must stay alive
+                pass
+
+    def show(self):
+        """Open the interface: native window if available, else a browser app window."""
+        try:
+            from webview import create_window, start            # pywebview, optional
+            self.window = create_window('Tw1gss', self.url, width=1080, height=760,
+                                        min_size=(380, 560), background_color='#10002b',
+                                        text_select=False, confirm_close=False)
+            start(gui=self._gui_hint(), private_mode=True)
+            return 'window'
+        except Exception:                    # no runtime, no display, no WebView2
+            self.window = None
+            return self._show_browser_app()
+
+    @staticmethod
+    def _gui_hint():
+        if sys.platform == 'win32':
+            return 'edgechromium'
+        if sys.platform == 'darwin':
+            return 'cocoa'
+        return 'gtk'
+
+    def _show_browser_app(self):
+        """A chromeless Edge/Chrome window looks like a real app; a tab is the fallback."""
+        profile = Path(tempfile.gettempdir()) / 'Tw1gss-window'
+        for name in _BROWSERS:
+            executable = _find_browser(name)
+            if not executable:
+                continue
+            try:
+                subprocess.Popen([str(executable), f'--app={self.url}',
+                                  '--window-size=1080,760', f'--user-data-dir={profile}',
+                                  '--no-first-run', '--no-default-browser-check'],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return 'app-window'
+            except OSError:
+                continue
+        webbrowser.open(self.url)
+        return 'browser'
 
     def close(self):
-        self.closing.set()
-        if self.pending_proxy:
-            self.pending_proxy.stop()
-            self.pending_proxy = None
-        self.save_preferences()
-        if self.proxy:
-            self.proxy.stop()
-        self.destroy()
+        self.stop_event.set()
+        try:
+            self.engine.stop()
+        finally:
+            self.httpd.shutdown()
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    options = {'host': '127.0.0.1', 'port': None, 'serve': False}
+    rest = []
+    index = 0
+    while index < len(argv):
+        item = argv[index]
+        if item in ('--host', '--port') and index + 1 < len(argv):
+            options[item[2:]] = argv[index + 1]
+            index += 2
+            continue
+        if item == '--serve':
+            options['serve'] = True
+        else:
+            rest.append(item)
+        index += 1
+    app = App(host=options['host'], port=options['port'])
+    mode = 'serve' if options['serve'] else app.show()
+    if mode == 'window':
+        # pywebview kept its own event loop until the window was closed.
+        app.close()
+        return 0
+    # Browser window or tab: keep serving until the user stops the program.
+    print(f'Tw1gss запущен: {app.url}  (Ctrl+C — выход)')
+    try:
+        threading.Thread(target=app.tick, daemon=True).start()
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.close()
+    return 0
 
 
 if __name__ == '__main__':
-    App().mainloop()
+    raise SystemExit(main())

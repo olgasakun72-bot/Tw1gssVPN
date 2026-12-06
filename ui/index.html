@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Tw1gss — VPN · DPI</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="rail" id="rail">
+    <div class="rail__brand">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 2.6 20.4 6v6.1c0 4.4-3.5 8-8.4 9.3-4.9-1.3-8.4-4.9-8.4-9.3V6L12 2.6Z"/><path d="m8.4 12.1 2.4 2.4 4.8-4.8"/></svg>
+      </span>
+      <span class="rail__title">Tw1gss<small>VPN · DPI</small></span>
+    </div>
+    <nav class="rail__nav" id="nav">
+      <button class="nav-item" data-page="home" type="button">
+        <svg viewBox="0 0 24 24"><path d="M3 11 12 3l9 8"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-6h4v6"/></svg>
+        <span>Главная</span>
+      </button>
+      <button class="nav-item" data-page="servers" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg>
+        <span>Серверы</span>
+      </button>
+      <button class="nav-item" data-page="settings" type="button">
+        <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>
+        <span>Настройки</span>
+      </button>
+      <button class="nav-item" data-page="help" type="button">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.6 2.3c-.8.5-1.2 1-1.2 2"/><circle cx="12" cy="16.8" r=".9" fill="currentColor" stroke="none"/></svg>
+        <span>Помощь</span>
+      </button>
+    </nav>
+    <div class="rail__foot">
+      <a class="link" href="https://github.com/olgasakun72-bot/Tw1gssVPN" target="_blank" rel="noreferrer">
+        <svg viewBox="0 0 24 24"><path d="M13 4h7v7"/><path d="M20 4 11 13"/><path d="M18 14v6H4V6h6"/></svg>
+        <span>Сайт проекта</span>
+      </a>
+      <span class="version">v<span id="version">—</span></span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="menu-btn" id="menu-btn" type="button" aria-label="Меню">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <button class="island" id="island" type="button" aria-expanded="false" aria-controls="island-sheet">
+        <span class="island__dot" id="island-dot"></span>
+        <span class="island__body">
+          <span class="island__server" id="island-server">Сервер не выбран</span>
+          <span class="island__meta" id="island-meta">Нажмите, чтобы выбрать сервер</span>
+        </span>
+        <svg class="island__chev" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>
+      </button>
+      <div class="topbar__right">
+        <span class="chip" id="latency-chip" hidden></span>
+      </div>
+    </header>
+
+    <div class="island-sheet" id="island-sheet" hidden>
+      <div class="sheet__head">
+        <div>
+          <strong>Наши серверы</strong>
+          <p id="sheet-meta">Выберите страну — нажмите на строку</p>
+        </div>
+        <button class="icon-btn" id="sheet-close" type="button" aria-label="Закрыть">
+          <svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="sheet__search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <input id="sheet-search" type="search" placeholder="Страна или город" autocomplete="off">
+      </div>
+      <div class="sheet__list" id="sheet-list" role="listbox" aria-label="Серверы"></div>
+      <div class="sheet__actions">
+        <button class="row-action" id="sheet-own" type="button">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Выбрать свой сервер</span>
+        </button>
+      </div>
+    </div>
+
+    <section class="page" id="page-home" data-page="home">
+      <div class="hero">
+        <button class="power" id="power" type="button" aria-live="polite">
+          <span class="power__halo" aria-hidden="true"></span>
+          <svg class="power__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path class="power__arc" d="M12 3.6a8.4 8.4 0 1 1-5.9 2.4"/>
+            <path class="power__line" d="M12 3.6V11"/>
+          </svg>
+          <span class="power__label" id="power-label">Подключиться</span>
+        </button>
+        <p class="hero__hint" id="hero-hint">Выберите сервер в капсуле сверху и нажмите кнопку.</p>
+      </div>
+      <div class="stats" id="stats">
+        <div class="stat"><span>Адрес</span><strong id="stat-address">—</strong></div>
+        <div class="stat"><span>Время</span><strong id="stat-uptime">—</strong></div>
+        <div class="stat"><span>Скорость</span><strong id="stat-speed">—</strong></div>
+      </div>
+      <div class="quick">
+        <button class="btn btn--ghost" id="btn-check" type="button">
+          <svg viewBox="0 0 24 24"><path d="M4 12.5 9 18l11-12"/></svg><span>Проверить сайт</span>
+        </button>
+        <button class="btn btn--ghost" id="btn-copy" type="button">
+          <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6.5A2.5 2.5 0 0 0 4 5.5v6A2.5 2.5 0 0 0 6.5 14"/></svg><span>Копировать адрес</span>
+        </button>
+      </div>
+      <p class="note" id="check-result"></p>
+    </section>
+
+    <section class="page" id="page-servers" data-page="servers" hidden>
+      <header class="page__head">
+        <div>
+          <h1>Серверы</h1>
+          <p>Наш список стран из Supabase и ваши собственные серверы.</p>
+        </div>
+        <button class="btn" id="btn-catalog" type="button">
+          <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg><span>Обновить каталог</span>
+        </button>
+      </header>
+      <div class="panel">
+        <div class="panel__row">
+          <label class="field">
+            <span>Поиск</span>
+            <input id="servers-search" type="search" placeholder="Страна, город, адрес">
+          </label>
+          <button class="btn btn--ghost" id="btn-add" type="button">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Свой сервер</span>
+          </button>
+        </div>
+        <p class="caption" id="catalog-status">Каталог: локальные серверы</p>
+        <ul class="server-list" id="server-list"></ul>
+      </div>
+    </section>
+
+    <section class="page" id="page-settings" data-page="settings" hidden>
+      <header class="page__head">
+        <div><h1>Настройки</h1><p>Только то, что правда нужно менять.</p></div>
+      </header>
+
+      <div class="panel">
+        <h2>Соединение</h2>
+        <div class="segmented" id="mode-switch" role="tablist">
+          <button data-mode="Авто" type="button">Авто</button>
+          <button data-mode="Прокси" type="button">Прокси</button>
+        </div>
+        <p class="caption" id="mode-hint"></p>
+        <label class="field">
+          <span>Адрес для браузера</span>
+          <input id="port-input" inputmode="numeric" placeholder="1080">
+          <small>127.0.0.1:порт. Меняйте, только если порт занят.</small>
+        </label>
+        <div class="switch-row">
+          <div><strong>Обход белых списков</strong><small>Разрешённые сайты — напрямую, остальные — через сервер.</small></div>
+          <label class="switch"><input id="whitelist-toggle" type="checkbox"><span></span></label>
+        </div>
+      </div>
+
+      <details class="panel" id="advanced">
+        <summary><span>Расширенные параметры</span><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></summary>
+        <div class="details__body">
+          <label class="field"><span>Белый список</span>
+            <textarea id="whitelist-hosts" rows="2" placeholder="example.ru, *.gosuslugi.ru, 10.0.0.0/8"></textarea></label>
+          <label class="field"><span>Блокировать</span>
+            <textarea id="blocked-hosts" rows="2" placeholder="ads.example"></textarea></label>
+          <label class="field"><span>Промежуточный сервер</span>
+            <select id="chain-select"></select>
+            <small>Необязательно: вы → A → B → сайт.</small></label>
+          <label class="field"><span>Каталог серверов (HTTPS)</span>
+            <input id="catalog-input" placeholder="https://…/rest/v1/tw1gss_servers?select=*">
+            <small>Ключ Supabase хранится в адресе и уходит в заголовке, а не в журналах.</small></label>
+          <label class="field"><span>Стратегия</span>
+            <select id="preset-select"></select></label>
+          <label class="field"><span>Язык</span>
+            <select id="language-select"></select></label>
+        </div>
+      </details>
+
+      <div class="panel">
+        <h2>Интерфейс</h2>
+        <div class="switch-row">
+          <div><strong>Анимации</strong><small>Плавные переходы и свечение кнопки.</small></div>
+          <label class="switch"><input id="motion-toggle" type="checkbox"><span></span></label>
+        </div>
+        <div class="switch-row">
+          <div><strong>Тихий режим</strong><small>Меньше всплывающих подсказок.</small></div>
+          <label class="switch"><input id="quiet-toggle" type="checkbox"><span></span></label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Обновления</h2>
+        <p class="caption" id="update-status">Проверяем…</p>
+        <div class="progress" id="download-progress" hidden><span id="download-bar"></span></div>
+        <p class="caption" id="download-message"></p>
+        <div class="panel__row">
+          <button class="btn btn--ghost" id="btn-update-check" type="button">Проверить</button>
+          <button class="btn" id="btn-update-download" type="button" hidden>Скачать обновление</button>
+        </div>
+      </div>
+
+      <div class="save-bar">
+        <button class="btn btn--primary" id="btn-save" type="button">Сохранить</button>
+        <span class="caption" id="save-note">Всё сохранено.</span>
+      </div>
+    </section>
+
+    <section class="page" id="page-help" data-page="help" hidden>
+      <header class="page__head"><div><h1>Подключение по DPI</h1>
+        <p>Прокси не меняет системные настройки сам — сделайте четыре шага.</p></div></header>
+      <ol class="steps">
+        <li><b>1</b><div><strong>Подключитесь</strong><p>На главной нажмите круглую кнопку: она станет зелёной и покажет адрес.</p></div></li>
+        <li><b>2</b><div><strong>Откройте настройки браузера</strong><p>Firefox: Настройки → Основные → Настройки сети → Настроить.</p></div></li>
+        <li><b>3</b><div><strong>Укажите SOCKS5</strong><p>Хост 127.0.0.1, порт <span id="help-port">1080</span>, «DNS через SOCKS v5».</p></div></li>
+        <li><b>4</b><div><strong>Проверьте сайт</strong><p>Кнопка «Проверить сайт» покажет ответ и проверенный сертификат.</p></div></li>
+      </ol>
+      <div class="panel">
+        <h2>Отдельное окно Brave</h2>
+        <p class="caption">Команда открывает отдельный профиль с прокси, не трогая закладки.</p>
+        <div class="panel__row">
+          <input id="brave-input" readonly placeholder="Подключитесь, чтобы получить команду">
+          <button class="btn btn--ghost" id="btn-brave" type="button">Копировать</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Что важно знать</h2>
+        <ul class="bullets">
+          <li>Стратегии DPI работают для TCP; UDP и QUIC браузер может обходить прокси.</li>
+          <li>Прокси доступен только локально и без пароля.</li>
+          <li>Это не средство анонимности: IP скрывает только выбранный сервер.</li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="toast" id="toast" hidden></div>
+  </main>
+</div>
+
+<dialog class="modal" id="add-modal">
+  <form method="dialog" id="add-form">
+    <h2>Свой сервер</h2>
+    <p class="caption">Пароль хранится только в памяти сессии и не пишется в файлы.</p>
+    <div class="grid2">
+      <label class="field"><span>Название</span><input name="name" placeholder="Мой VPS"></label>
+      <label class="field"><span>Страна</span><input name="country" placeholder="DE" maxlength="40"></label>
+      <label class="field"><span>Город</span><input name="city" placeholder="Frankfurt"></label>
+      <label class="field"><span>Адрес или IP</span><input name="host" required placeholder="vps.example.net"></label>
+      <label class="field"><span>Порт</span><input name="port" inputmode="numeric" value="1080"></label>
+      <label class="field"><span>Логин</span><input name="username" autocomplete="off"></label>
+      <label class="field"><span>Пароль</span><input name="password" type="password" autocomplete="off"></label>
+    </div>
+    <footer class="modal__foot">
+      <button class="btn btn--ghost" value="cancel" formnovalidate>Отмена</button>
+      <button class="btn btn--primary" value="save">Сохранить</button>
+    </footer>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

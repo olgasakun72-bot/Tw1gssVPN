@@ -19,20 +19,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install Linux GUI dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth openbox
       - name: Install Windows media integration
         if: runner.os == 'Windows'
         run: python -m pip install "winrt-Windows.Media.Control==3.2.1" "winrt-Windows.Foundation==3.2.1" "winrt-Windows.Foundation.Collections==3.2.1" "winrt-Windows.Media==3.2.1" "winrt-Windows.Storage.Streams==3.2.1"
       - name: Check Windows media API import
         if: runner.os == 'Windows'
         run: python -c "from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager; print('Windows media API loaded')"
-      - name: Run tests with a virtual display
-        if: runner.os == 'Linux'
-        run: xvfb-run -a sh -c 'openbox >/dev/null 2>&1 & python -m unittest discover -s tests -v' 2>&1 | tee test-output.txt
       - name: Run tests
-        if: runner.os == 'Windows'
         shell: bash
         run: python -m unittest discover -s tests -v 2>&1 | tee test-output.txt
       - name: Report test failure to the commit
@@ -44,11 +37,10 @@ jobs:
           f=test-output.txt
           { echo 'CI test failure (first 2500 chars):'; head -c 2500 "$f"; echo; echo '... (tail):'; tail -c 2500 "$f"; } > /tmp/tail.txt
           gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -f body="$(cat /tmp/tail.txt)" >/dev/null || true
-      - run: python -m compileall -q tw1gss.py art.py widgets.py theme.py ui_helpers.py engine.py settings.py proxy_check.py twigs_state.py privacy_text.py i18n.py udp_relay.py whitelist.py servers.py updater.py integrity.py
-      - name: Smoke test desktop interface
-        if: runner.os == 'Windows'
-        run: >-
-          python -c "import copy, tw1gss, twigs_state; twigs_state.load = lambda: {**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}; twigs_state.save = lambda value: None; tw1gss.updater.check_for_update = lambda *a, **k: None; app = tw1gss.App(); app.update(); [app.show_page(page) or app.update() for page in ('servers','settings','help','home')]; app.apply_layout(380); app.toggle_drawer(True); app.update(); app.toggle_drawer(False); app.update(); app.island.toggle_expanded(True); app.update(); app.close()"
+      - run: python -m compileall -q tw1gss.py ui_helpers.py engine.py settings.py proxy_check.py twigs_state.py privacy_text.py i18n.py udp_relay.py whitelist.py servers.py updater.py integrity.py
+      - name: Smoke test the web interface
+        shell: bash
+        run: python -c "import json, tempfile, os, urllib.request; os.environ['APPDATA']=tempfile.mkdtemp(); import tw1gss; app = tw1gss.App(); opener = urllib.request.build_opener(); request = urllib.request.Request(app.url + 'api/state', headers={'X-Tw1gss': '1'}); state = json.load(opener.open(request, timeout=10)); page = opener.open(app.url).read().decode(); assert state['api'] == 1 and 'app.js' in page, 'web interface broken'; app.close(); print('web interface ok', state['version'])"
   build:
     runs-on: windows-latest
     needs: test
@@ -57,8 +49,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install pyinstaller==6.12.0 "winrt-Windows.Media.Control==3.2.1" "winrt-Windows.Foundation==3.2.1" "winrt-Windows.Foundation.Collections==3.2.1" "winrt-Windows.Media==3.2.1" "winrt-Windows.Storage.Streams==3.2.1"
-      - run: pyinstaller --noconfirm --clean --onefile --windowed --noupx --optimize 2 --exclude-module unittest --exclude-module pydoc --exclude-module distutils --collect-submodules winrt --name Tw1gssDPI --icon assets/twigs.ico --add-data "VERSION;." --add-data "assets/logo.png;assets" --add-data "locales;locales" tw1gss.py
+      - run: python -m pip install pyinstaller==6.12.0 pywebview==5.3.2 "winrt-Windows.Media.Control==3.2.1" "winrt-Windows.Foundation==3.2.1" "winrt-Windows.Foundation.Collections==3.2.1" "winrt-Windows.Media==3.2.1" "winrt-Windows.Storage.Streams==3.2.1"
+      - run: pyinstaller --noconfirm --clean --onefile --windowed --noupx --optimize 2 --exclude-module unittest --exclude-module pydoc --exclude-module distutils --collect-submodules winrt --collect-submodules webview --collect-submodules clr_loader --name Tw1gssDPI --icon assets/twigs.ico --add-data "VERSION;." --add-data "ui;ui" --add-data "assets/logo.png;assets" --add-data "locales;locales" tw1gss.py
       - name: Smoke test packaged executable
         shell: pwsh
         run: |
