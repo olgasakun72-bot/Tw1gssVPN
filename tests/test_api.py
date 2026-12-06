@@ -277,6 +277,25 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(tw1gss.main(['--serve']), 0)
         self.assertFalse(runner.called)
 
+    def test_serve_mode_honours_host_and_port(self):
+        seen = {}
+
+        class FakeApp:
+            def __init__(self, host='127.0.0.1', port=None):
+                seen.update(host=host, port=port)
+                self.url = 'http://127.0.0.1:1/'
+
+            def tick(self):
+                pass
+
+            def close(self):
+                pass
+
+        with patch.object(tw1gss, 'App', FakeApp), \
+                patch.object(tw1gss.time, 'sleep', side_effect=KeyboardInterrupt):
+            self.assertEqual(tw1gss.main(['--serve', '--host', '0.0.0.0', '--port', '8000']), 0)
+        self.assertEqual(seen, {'host': '0.0.0.0', 'port': '8000'})
+
     def test_crashing_window_backend_is_explained(self):
         with patch.object(tw1gss, 'desktop_ready', return_value=(True, '')), \
                 patch.object(tw1gss, '_run_window', side_effect=RuntimeError('no display')), \

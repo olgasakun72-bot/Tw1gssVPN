@@ -703,7 +703,14 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     # ``--serve`` is a developer switch: serve the API only, no window at all.
     if '--serve' in argv:
-        app = App()
+        host, port = '127.0.0.1', None
+        for index, item in enumerate(argv):
+            if item in ('--host', '--port') and index + 1 < len(argv):
+                if item == '--host':
+                    host = argv[index + 1]
+                else:
+                    port = argv[index + 1]
+        app = App(host=host, port=port)
         print(f'Tw1gss API: {app.url}  (Ctrl+C — выход)')
         try:
             threading.Thread(target=app.tick, daemon=True).start()
