@@ -155,8 +155,11 @@ class PowerButton(tk.Canvas):
         self.delete('all')
         width = self.winfo_width() or self.size
         height = self.winfo_height() or self.size
+        if width < 60 or height < 60:      # not laid out yet: draw at the design size
+            width = height = self.size
+        self.configure(width=width, height=height)
         cx, cy = width / 2, height / 2
-        radius = min(width, height) / 2 - 12
+        radius = max(28.0, min(width, height) / 2 - 12)
         online = self.state == 'on'
         busy = self.state == 'connecting'
         accent = OK if online else ACCENT2

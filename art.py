@@ -15,7 +15,7 @@ def _stroke(canvas, color, width):
 
 def shield(canvas, x, y, size=24, color=TEXT, width=1.8, check=True):
     """Shield with an optional tick: security / protection."""
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     def p(px, py):
         return x + (px - 12) * s, y + (py - 12) * s
     points = [p(12, 2), p(21, 6), p(21, 13), p(12, 22), p(3, 13), p(3, 6)]
@@ -28,7 +28,7 @@ def shield(canvas, x, y, size=24, color=TEXT, width=1.8, check=True):
 
 def globe(canvas, x, y, size=24, color=TEXT, width=1.8):
     """Meridians and parallel: another country, routing."""
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     r = 10 * s
     canvas.create_oval(x - r, y - r, x + r, y + r, outline=color, width=width * s)
     canvas.create_line(x - r, y, x + r, y, fill=color, width=width * s)
@@ -39,7 +39,7 @@ def globe(canvas, x, y, size=24, color=TEXT, width=1.8):
 
 def cloud(canvas, x, y, size=24, color=TEXT, width=1.8, bolt=False):
     """Relay cloud; with ``bolt`` it reads as speed."""
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     def p(px, py):
         return x + (px - 12) * s, y + (py - 12) * s
     canvas.create_arc(*p(2, 6), *p(13, 17), start=90, extent=180, style='arc',
@@ -56,7 +56,7 @@ def cloud(canvas, x, y, size=24, color=TEXT, width=1.8, bolt=False):
 
 def power(canvas, x, y, size=24, color=TEXT, width=2.2):
     """The universal power glyph, used inside the big button."""
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     r = 8.2 * s
     canvas.create_arc(x - r, y - r, x + r, y + r, start=300, extent=300, style='arc',
                       outline=color, width=width * s)
@@ -65,7 +65,7 @@ def power(canvas, x, y, size=24, color=TEXT, width=2.2):
 
 def gauge(canvas, x, y, size=24, color=TEXT, width=1.8):
     """Speedometer arc with a needle."""
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     r = 9 * s
     canvas.create_arc(x - r, y - r, x + r, y + r, start=35, extent=110, style='arc',
                       outline=color, width=width * s)
@@ -74,7 +74,7 @@ def gauge(canvas, x, y, size=24, color=TEXT, width=1.8):
 
 
 def clock(canvas, x, y, size=24, color=TEXT, width=1.8):
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     r = 9 * s
     canvas.create_oval(x - r, y - r, x + r, y + r, outline=color, width=width * s)
     canvas.create_line(x, y - r * .55, x, y, x + r * .45, y + r * .18,
@@ -82,7 +82,7 @@ def clock(canvas, x, y, size=24, color=TEXT, width=1.8):
 
 
 def home(canvas, x, y, size=24, color=TEXT, width=1.8):
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     def p(px, py):
         return x + (px - 12) * s, y + (py - 12) * s
     canvas.create_line(*p(3, 11), *p(12, 3), *p(21, 11), **_stroke(canvas, color, width * s))
@@ -94,8 +94,8 @@ def home(canvas, x, y, size=24, color=TEXT, width=1.8):
 
 def sliders(canvas, x, y, size=24, color=TEXT, width=1.8):
     """Gear drawn as a slotted ring: cleaner than a many-tooth path at small sizes."""
-    s = size / 24.0
-    outer, inner = 9 * s, 3.4 * s
+    s = max(1.0, size) / 24.0
+    outer, inner = max(2.0, 9 * s), 3.4 * s
     for index in range(8):
         angle = index * math.pi / 4
         canvas.create_line(x + math.cos(angle) * (outer - 1.6 * s), y + math.sin(angle) * (outer - 1.6 * s),
@@ -106,7 +106,7 @@ def sliders(canvas, x, y, size=24, color=TEXT, width=1.8):
 
 
 def help_icon(canvas, x, y, size=24, color=TEXT, width=1.8):
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     r = 9 * s
     canvas.create_oval(x - r, y - r, x + r, y + r, outline=color, width=width * s)
     canvas.create_arc(x - r * .38, y - r * .62, x + r * .38, y + r * .12, start=20, extent=200,
@@ -117,13 +117,13 @@ def help_icon(canvas, x, y, size=24, color=TEXT, width=1.8):
 
 
 def close(canvas, x, y, size=24, color=TEXT, width=2.0):
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     canvas.create_line(x - 5 * s, y - 5 * s, x + 5 * s, y + 5 * s, **_stroke(canvas, color, width * s))
     canvas.create_line(x + 5 * s, y - 5 * s, x - 5 * s, y + 5 * s, **_stroke(canvas, color, width * s))
 
 
 def chevron(canvas, x, y, size=24, color=TEXT, width=2.0, direction='down'):
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     if direction == 'down':
         points = (-5, -2.5, 0, 3, 5, -2.5)
     elif direction == 'up':
@@ -137,19 +137,19 @@ def chevron(canvas, x, y, size=24, color=TEXT, width=2.0, direction='down'):
 
 
 def plus(canvas, x, y, size=24, color=TEXT, width=2.0):
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     canvas.create_line(x - 5 * s, y, x + 5 * s, y, **_stroke(canvas, color, width * s))
     canvas.create_line(x, y - 5 * s, x, y + 5 * s, **_stroke(canvas, color, width * s))
 
 
 def check(canvas, x, y, size=24, color=TEXT, width=2.2):
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     canvas.create_line(x - 5 * s, y, x - 1 * s, y + 4 * s, x + 5.5 * s, y - 4.5 * s,
                        **_stroke(canvas, color, width * s))
 
 
 def external(canvas, x, y, size=24, color=TEXT, width=1.8):
-    s = size / 24.0
+    s = max(1.0, size) / 24.0
     def p(px, py):
         return x + (px - 12) * s, y + (py - 12) * s
     canvas.create_line(*p(13, 4), *p(20, 4), *p(20, 11), **_stroke(canvas, color, width * s))
