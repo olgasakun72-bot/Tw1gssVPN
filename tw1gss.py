@@ -108,9 +108,26 @@ def _run_window(url, on_shown=None):
     return window
 
 
+def _say(text):
+    """Print without ever crashing the app.
+
+    The packaged Windows build has no console at all (``sys.stdout is None``)
+    and a CI console may be cp1252, so Russian text must not raise here.
+    """
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        try:
+            print(text.encode('ascii', 'replace').decode('ascii'))
+        except Exception:
+            pass
+    except Exception:                        # no stdout: windowed build
+        pass
+
+
 def _explain(message):
     """Tell the user what is missing in a window they can actually read."""
-    print(f'Tw1gss: {message}')
+    _say(f'Tw1gss: {message}')
     try:
         import webview
         webview.create_window(
@@ -711,7 +728,7 @@ def main(argv=None):
                 else:
                     port = argv[index + 1]
         app = App(host=host, port=port)
-        print(f'Tw1gss API: {app.url}  (Ctrl+C — выход)')
+        _say(f'Tw1gss API: {app.url}  (Ctrl+C — выход)')
         try:
             threading.Thread(target=app.tick, daemon=True).start()
             while True:

@@ -303,6 +303,14 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(tw1gss.main([]), 2)
         self.assertIn('no display', explain.call_args[0][0])
 
+    def test_printing_never_crashes(self):
+        # Windowed Windows builds have no stdout at all, and a cp1252 console
+        # cannot encode Russian: both must be survivable.
+        with patch.object(tw1gss.sys, 'stdout', None):
+            tw1gss._say('Tw1gss API: http://127.0.0.1:1/  (выход)')
+        with patch('builtins.print', side_effect=UnicodeEncodeError('charmap', '', 0, 1, 'x')):
+            tw1gss._say('Tw1gss: тест')
+
     def test_the_menu_has_no_browser_shortcut(self):
         html = (Path(tw1gss.__file__).resolve().parent / 'ui' / 'index.html').read_text(
             encoding='utf-8')
