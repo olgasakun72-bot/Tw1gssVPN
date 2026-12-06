@@ -27,17 +27,16 @@ import integrity
 import servers as server_catalog
 import twigs_state
 import updater
-from pet_view import PetMixin
 from proxy_check import check_https
 from settings import DEFAULT_CATALOG, DEFAULTS, load_settings, parse_port, save_settings
 from theme import (ACCENT, ACCENT2, ACCENT_DEEP, BG, BORDER, BORDER_SOFT, DANGER, DIM,
                    LIFT, MUTED, OK, StyleBook, SURFACE, SURFACE_ALT, TEXT, breakpoint_for, font,
                    mix, pick_font, rounded_rect, shade)
 import privacy_text
-from twigs_panel import TwigsPanel
 from ui_helpers import brave_command, check_error_message, start_error_message
-from widgets import (Card, Drawer, Island, ListRow, Page, Pill, PowerButton, Ring, RoundButton,
-                     Segmented, Sparkline, Switch, Toast)
+import art
+from widgets import (Backdrop, Card, Drawer, Island, ListRow, Page, PowerButton, RoundButton,
+                     Segmented, Switch, Toast)
 from whitelist import RELAY, RuleError, WhitelistPolicy
 
 from engine import HOST, PROFILES, ProxyServer
@@ -49,9 +48,12 @@ PROFILE_DESCRIPTIONS = {
     'TCP + TLS': 'Оба способа сразу. Результат зависит от сайта и сети.',
 }
 SIMPLE_PROFILES = [('Авто', 'TCP + TLS'), ('Прокси', 'Без обхода')]
-# Drawer entries. «Сайт» opens the project page, the rest switch pages.
-DRAWER = [('home', 'Главная', '●'), ('settings', 'Настройки', '⚙'), ('servers', 'Серверы', '◈'),
-          ('site', 'Сайт', '↗')]
+# Drawer entries: (key, label, vector icon, one-line hint). «Сайт» opens the project page.
+DRAWER = [('home', 'Главная', 'home', 'кнопка подключения'),
+          ('servers', 'Серверы', 'globe', 'список стран и свой VPS'),
+          ('settings', 'Настройки', 'sliders', 'режим, порт, белые списки'),
+          ('help', 'Помощь', 'help', 'как настроить браузер'),
+          ('site', 'Сайт', 'external', 'страница проекта')]
 
 
 class DisplayVar(tk.StringVar):
@@ -101,30 +103,12 @@ class App(PetMixin, tk.Tk):
         self.speed_value = 0.0
         self.speed_peak = 0.0
 
-        self.twigs = twigs_state.load()
-        if sys.platform != 'win32':
-            self.twigs['observe'] = False
-        self.twigs_window = None
-        self.desktop_pet_window = None
-        self.desktop_suppressed = False
-        self.panel_hidden_by_minimize = False
-        self.observation_queue = queue.Queue()
-        self.observation_generation = 0
-        self.observation_busy = False
-        self.current_snapshot = ''
-        self.last_snapshot = ''
-        self.last_observation_time = 0
-        self.last_reaction_time = 0
-        self.last_reaction_signature = None
-        self.reaction_busy = False
-        self.personality_revision = 0
-        self.pet_personality = __import__('pet_personality').Personality()
-        self.pet_ai_results = queue.Queue()
-        self.pet_ai_busy = False
-        self.pet_ai_generation = 0
-        self.last_pet_ai_time = 0
-        self.pet_reaction = tk.StringVar(value='Твигс рядом.')
-        self.theme_colors = {'background': BG, 'surface': SURFACE, 'text': TEXT, 'accent': ACCENT}
+        # Follow the system accent preferences; no pet, no observation, no panel.
+        prefs = twigs_state.load()
+        self.quiet = bool(prefs.get('quiet', False))
+        self.motion = prefs.get('motion', True) is not False
+        self.sound = bool(prefs.get('sound', False))
+        self.terms_seen = bool(prefs.get('terms_seen', False))
 
         values = load_settings()
         self.language = values.get('language', 'ru')
@@ -160,10 +144,6 @@ class App(PetMixin, tk.Tk):
         self.catalog_status = tk.StringVar(value='Каталог: локальные серверы')
         self.update_status = tk.StringVar(value='Проверяем обновления…')
         self.asset_base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-        try:
-            self.pet_image = tk.PhotoImage(file=str(self.asset_base / 'assets' / 'twigs.png'))
-        except tk.TclError:
-            self.pet_image = tk.PhotoImage(width=1, height=1)
 
         for variable in (self.port, self.preset, self.whitelist_hosts, self.blocked_hosts,
                          self.catalog_url, self.server_choice, self.chain_choice):
@@ -171,26 +151,20 @@ class App(PetMixin, tk.Tk):
         self.build_shell()
         self.show_page('home')
         self.protocol('WM_DELETE_WINDOW', self.close)
-        self.bind('<Unmap>', self.on_root_window_change, add='+')
-        self.bind('<Map>', self.on_root_window_change, add='+')
-        self.bind('<Escape>', lambda e: self.close_server_picker())
+        self.bind('<Escape>', lambda e: self.toggle_drawer(False))
+        self.bind('<Configure>', self.on_resize, add='+')
         self.after(120, self.first_paint)
         self.after(200, self.poll)
         self.after(1000, self.speed_tick)
-        self.after(60000, self.pet_tick)
-        self.after(2000, self.poll_observation)
         self.after(7000, self.check_updates)
-        if values.get('catalog_url'):
-            self.after(1500, self.refresh_catalog)
-        self.update_twigs_visibility()
+        # A fresh install has the published catalogue: fetch it straight away.
+        if str(self.catalog_url.get()).strip():
+            self.after(800, self.refresh_catalog)
 
     # ---------------------------------------------------------------- shell
     def first_paint(self):
         self.apply_layout(self.winfo_width() or 1040, force=True)
-        if self.twigs['splash']:
-            self.show_splash()
-        else:
-            self.show_terms()
+        self.show_terms()
 
     def tr(self, text):
         return i18n.translate(text, self.catalog)
@@ -198,55 +172,67 @@ class App(PetMixin, tk.Tk):
     def build_shell(self):
         self.shell = tk.Frame(self, bg=BG)
         self.shell.pack(fill='both', expand=True)
-        # the arrow lives in its own slim row so it never covers the island
+        # A slim top row holds only the menu arrow, so nothing covers the island.
         self.topbar = tk.Frame(self.shell, bg=BG)
-        self.topbar.pack(fill='x', padx=10, pady=(10, 0))
-        self.menu_button = tk.Canvas(self.topbar, width=44, height=40, bg=BG,
+        self.topbar.pack(fill='x', padx=12, pady=(12, 0))
+        self.menu_button = tk.Canvas(self.topbar, width=42, height=38, bg=BG,
                                      highlightthickness=0, bd=0, cursor='hand2')
         self.menu_button.pack(side='left')
         self.menu_button.bind('<Button-1>', lambda e: self.toggle_drawer())
         self.menu_button.bind('<Enter>', lambda e: self.paint_menu(True))
         self.menu_button.bind('<Leave>', lambda e: self.paint_menu(False))
-        self.drawer = Drawer(self, DRAWER, command=self.on_drawer)
+        self.status_label = None
+        self.drawer = None
+        self.backdrop = None
         self.drawer_open = False
-        self.status_label = None  # the old sidebar label no longer exists
+        self.island = None
         self.toast = Toast(self.shell, '')
         self.content = tk.Frame(self.shell, bg=BG)
-        self.content.pack(fill='both', expand=True, padx=10, pady=(4, 0))
-        self.bind('<Configure>', self.on_resize, add='+')
+        self.content.pack(fill='both', expand=True, padx=10, pady=(6, 0))
         self.paint_menu(False)
         self.apply_layout(self.winfo_width() or 1040)
 
     def paint_menu(self, hover=False):
         canvas = self.menu_button
         canvas.delete('all')
-        width = canvas.winfo_width() or 44
+        width = canvas.winfo_width() or 42
         mid = width / 2
-        rounded_rect(canvas, 2, 2, width - 2, 38, radius=19,
-                     fill=SURFACE_ALT if hover else SURFACE, outline=BORDER)
-        colour = ACCENT if self.drawer_open or hover else ACCENT2
-        if self.drawer_open:   # «<» points back into the panel
-            canvas.create_line(mid + 4, 14, mid - 4, 20, mid + 4, 26,
-                               fill=colour, width=2, capstyle='round', joinstyle='round')
-        else:                  # «>» invites to open the panel
-            canvas.create_line(mid - 4, 14, mid + 4, 20, mid - 4, 26,
-                               fill=colour, width=2, capstyle='round', joinstyle='round')
+        rounded_rect(canvas, 2, 2, width - 2, 36, radius=18,
+                     fill=SURFACE_ALT if (hover or getattr(self, 'drawer_open', False)) else SURFACE,
+                     outline=ACCENT if getattr(self, 'drawer_open', False) else BORDER)
+        colour = ACCENT2 if (hover or getattr(self, 'drawer_open', False)) else MUTED
+        # three-line menu mark, drawn as vectors
+        for offset in (-6, 0, 6):
+            canvas.create_line(mid - 7, 19 + offset, mid + 7, 19 + offset, fill=colour,
+                               width=2, capstyle='round')
 
+    # ------------------------------------------------------------- drawer
     def toggle_drawer(self, value=None):
-        self.drawer_open = (not self.drawer_open) if value is None else bool(value)
+        self.drawer_open = (not getattr(self, 'drawer_open', False)) if value is None else bool(value)
         self.paint_menu(False)
         if self.drawer_open:
-            height = max(360, self.winfo_height() - 24)
-            self.drawer.configure(height=height)
-            self.drawer.place(x=0, y=12, height=height)
+            if getattr(self, 'drawer', None) is None:
+                self.drawer = Drawer(self, DRAWER, command=self.on_drawer)
+                self.backdrop = Backdrop(self, command=lambda: self.toggle_drawer(False))
+            self.backdrop.place(x=0, y=0, relwidth=1, relheight=1)
+            self.backdrop.lift()
+            self.drawer.place(x=0, y=0, width=Drawer.WIDTH + 8,
+                              height=max(420, self.winfo_height()))
             self.drawer.lift()
             self.drawer.set_active(self.page_key)
-            self.drawer.render()
-        else:
-            self.drawer.place_forget()
+            self.drawer.slide = 0.0
+            self.drawer.animate(True)
+            self.backdrop.fade(True)
+        elif getattr(self, 'drawer', None) is not None:
+            self.drawer.animate(False)
+            self.backdrop.fade(False)
+            # give the slide a chance to finish even on a busy event loop
+            self.after(220, self.drawer.place_forget)
 
     def on_drawer(self, key):
         self.toggle_drawer(False)
+        if key is None:
+            return
         if key == 'site':
             self.open_site()
             return
@@ -256,10 +242,17 @@ class App(PetMixin, tk.Tk):
         url = 'https://github.com/olgasakun72-bot/Tw1gssVPN'
         try:
             webbrowser.open(url)
-            self.toast_tone('Открываем сайт проекта в браузере.', 'info')
+            self.toast_tone('Открываем страницу проекта.', 'info')
         except Exception:
             self.copy_text(url)
             self.toast_tone('Ссылка скопирована: ' + url, 'info')
+
+    def on_resize(self, event):
+        if event.widget is not self or event.width < 200:
+            return
+        self.apply_layout(event.width)
+        if getattr(self, 'drawer_open', False) and getattr(self, 'drawer', None) is not None:
+            self.drawer.place_configure(height=max(420, self.winfo_height()))
 
     def apply_layout(self, width, force=False):
         if width < 200:
@@ -269,21 +262,8 @@ class App(PetMixin, tk.Tk):
             return
         self.layout_mode = mode
         self._laid_out = True
+        self.content.pack_configure(padx=4 if mode == 'compact' else 10)
         self.show_page(self.page_key, force=True)
-
-    def on_resize(self, event):
-        if event.widget is self and event.width >= 200:
-            self.apply_layout(event.width)
-            if self.drawer_open:
-                self.toggle_drawer(True)
-
-    def paint_utility(self):
-        """Kept for the pet panel: redraws the compact status chip in the drawer footer."""
-        if getattr(self, 'drawer', None) is not None:
-            try:
-                self.drawer.render()
-            except tk.TclError:
-                pass
 
     def show_page(self, key, force=False):
         if key not in ('home', 'servers', 'settings', 'help'):
@@ -295,7 +275,8 @@ class App(PetMixin, tk.Tk):
                 self.current_page.destroy()
                 self.current_page = None
             self.build_page(key, self.page_generation)
-        self.drawer.set_active(key)
+        if getattr(self, 'drawer', None) is not None:
+            self.drawer.set_active(key)
         self.island_clear()
 
     def build_page(self, key, generation=None):
@@ -308,19 +289,20 @@ class App(PetMixin, tk.Tk):
         page.pack(fill='both', expand=True)
         pad = 0 if self.layout_mode == 'compact' else 6
         page.body.configure(padx=pad)
-        # island first: it always sits at the top centre of the current page
+        # the island is always the first thing on the page, centred at the top
         self.island_holder = tk.Frame(page.body, bg=BG)
-        self.island_holder.pack(fill='x', pady=(2, 12))
-        self.island = Island(self.island_holder, self)
-        self.island.pack(fill='x')
+        self.island_holder.pack(fill='x', pady=(0, 10))
+        island_width = 560 if self.layout_mode != 'compact' else 340
+        self.island = Island(self.island_holder, self, width=island_width)
+        self.island.pack()
         self.island.set_state(**self.island_state())
         self.island.set_servers(self.server_list)
         builders = {'home': self.build_home, 'servers': self.build_servers,
                     'settings': self.build_settings, 'help': self.build_help}
         builders[key](page.body)
         self.current_page = page
-        if self.twigs['motion']:
-            self.animate_page(page, generation)
+        if self.motion:
+            self.fade_in(page, generation)
 
     def island_state(self):
         """Current island snapshot, shared by every page."""
@@ -345,6 +327,27 @@ class App(PetMixin, tk.Tk):
                     self.island.toggle_expanded(False)
             except tk.TclError:
                 pass
+
+    def fade_in(self, page, generation, step=0, steps=8):
+        """Reveal a new page with a short opacity ramp on a dimming plate.
+
+        Tk cannot alpha-blend widgets, so the ramp is drawn as a full-cover plate
+        that lightens in eight steps. It reads as a fade, costs nothing and keeps
+        the interface free of blur or stretched bitmaps.
+        """
+        if generation != self.page_generation or not page.winfo_exists():
+            return
+        try:
+            page.canvas.delete('fade')
+            if step < steps:
+                level = 0.55 * (1 - step / steps)
+                width = page.canvas.winfo_width() or 900
+                height = page.canvas.winfo_height() or 700
+                page.canvas.create_rectangle(0, 0, width, height, fill=mix('#000000', BG, level),
+                                             outline='', tags='fade')
+                page.canvas.after(18, self.fade_in, page, generation, step + 1, steps)
+        except tk.TclError:
+            pass
 
     def fill_island_servers(self):
         if getattr(self, 'island', None) is not None:
@@ -378,19 +381,20 @@ class App(PetMixin, tk.Tk):
 
     # ----------------------------------------------------------------- home
     def build_home(self, parent):
+        """Centered hero: the round button, then the live facts as small chips."""
         holder = tk.Frame(parent, bg=BG)
         holder.pack(fill='both', expand=True)
         column = tk.Frame(holder, bg=BG)
-        column.place(relx=0.5, rely=0.04, anchor='n')
-        self.power = PowerButton(column, command=self.toggle_proxy,
-                                 size=176 if self.layout_mode == 'compact' else 216)
+        column.place(relx=0.5, rely=0.02, anchor='n')
+        size = 170 if self.layout_mode == 'compact' else 236
+        self.power = PowerButton(column, command=self.toggle_proxy, size=size)
         self.power.pack()
         self.home_caption = tk.Label(column, textvariable=self.status, bg=BG, fg=MUTED,
                                      font=font(11), justify='center',
                                      wraplength=max(240, self.winfo_width() - 120))
-        self.home_caption.pack(pady=(18, 0))
+        self.home_caption.pack(pady=(14, 0))
         self.home_line = tk.Label(column, text='', bg=BG, fg=ACCENT2, font=font(10, 'bold'))
-        self.home_line.pack(pady=(8, 0))
+        self.home_line.pack(pady=(6, 0))
         hint = tk.Label(column, text='Как подключить браузер по DPI →', bg=BG, fg=ACCENT2,
                         font=font(9, 'bold'), cursor='hand2')
         hint.pack(pady=(14, 0))
@@ -623,8 +627,33 @@ class App(PetMixin, tk.Tk):
         self.server_box = ttk.Combobox(body, textvariable=self.server_choice, values=list(self.server_map),
                                        state='readonly')
         self.server_box.pack(fill='x', pady=(8, 0))
-        self.add_catalog_button = RoundButton(body, 'Твигс и оформление', self.open_preferences, kind='ghost', height=38)
-        self.add_catalog_button.pack(anchor='w', pady=(10, 0))
+        motion_row = tk.Frame(body, bg=SURFACE)
+        motion_row.pack(fill='x', pady=(12, 0))
+        motion_texts = tk.Frame(motion_row, bg=SURFACE)
+        motion_texts.pack(side='left', fill='x', expand=True)
+        tk.Label(motion_texts, text='Анимации', bg=SURFACE, fg=TEXT, font=font(11, 'bold')).pack(anchor='w')
+        tk.Label(motion_texts, text='Плавное появление страниц и выезд панели.',
+                 bg=SURFACE, fg=MUTED, font=font(9), anchor='w',
+                 justify='left').pack(anchor='w')
+        self.motion_var = tk.BooleanVar(value=self.motion)
+        Switch(motion_row, self.motion_var, command=self.on_motion).pack(side='right')
+        quiet_row = tk.Frame(body, bg=SURFACE)
+        quiet_row.pack(fill='x', pady=(10, 0))
+        quiet_texts = tk.Frame(quiet_row, bg=SURFACE)
+        quiet_texts.pack(side='left', fill='x', expand=True)
+        tk.Label(quiet_texts, text='Тихий режим', bg=SURFACE, fg=TEXT, font=font(11, 'bold')).pack(anchor='w')
+        tk.Label(quiet_texts, text='Без звуков и лишних подсказок.', bg=SURFACE, fg=MUTED,
+                 font=font(9), anchor='w').pack(anchor='w')
+        self.quiet_var = tk.BooleanVar(value=self.quiet)
+        Switch(quiet_row, self.quiet_var, command=self.on_quiet).pack(side='right')
+
+    def on_quiet(self):
+        self.quiet = bool(self.quiet_var.get())
+        self.save_preferences()
+
+    def on_motion(self):
+        self.motion = bool(self.motion_var.get())
+        self.save_preferences()
 
     def on_mode(self, value):
         self.preset.set(dict(SIMPLE_PROFILES).get(value, 'TCP + TLS'))
@@ -700,6 +729,8 @@ class App(PetMixin, tk.Tk):
 
     # --------------------------------------------------------------- helpers
     def toast_tone(self, message, tone='info'):
+        if getattr(self, 'quiet', False) and tone != 'warn':
+            return
         if getattr(self, 'toast', None) is not None:
             self.toast.show(message, tone)
             self.toast.pack(fill='x', padx=10, pady=(2, 0), before=self.content)
@@ -838,7 +869,6 @@ class App(PetMixin, tk.Tk):
             self.saved_settings = values
             proxy = ProxyServer(port, values['preset'], policy=policy, chain=chain)
         except (ValueError, OSError, TimeoutError, RuntimeError, RuleError) as exc:
-            self.play_sound('error')
             self.toast_tone(start_error_message(exc, values['port']), 'warn')
             messagebox.showerror('Не удалось подключиться', start_error_message(exc, values['port']), parent=self)
             return
@@ -869,8 +899,6 @@ class App(PetMixin, tk.Tk):
             self.status.set('Не подключено')
             self.status_hint.set('Проверьте порт и сервер, затем попробуйте снова.')
             self.island.set_state(**self.island_state())
-            self.play_sound('error')
-            self.react_pet('proxy_error')
             self.refresh_home()
             messagebox.showerror('Не удалось подключиться', start_error_message(error, port), parent=self)
             return
@@ -885,8 +913,6 @@ class App(PetMixin, tk.Tk):
         self.island.set_state(**self.island_state())
         self.status.set('Подключено')
         self.status_hint.set('Адрес для браузера готов — можно открывать сайты.')
-        self.play_sound('on')
-        self.react_pet('proxy_on')
         self.refresh_home()
         self.refresh_help()
         self.toast_tone(f'Подключено · {HOST}:{port}', 'ok')
@@ -902,8 +928,6 @@ class App(PetMixin, tk.Tk):
         self._last_counters = None
         if proxy:
             proxy.stop()
-            self.play_sound('off')
-            self.react_pet('proxy_off')
         self.address.set('Нет активного адреса')
         self.profile_display.set('Не запущен')
         self.status.set('Не подключено')
@@ -949,7 +973,6 @@ class App(PetMixin, tk.Tk):
             return False
         self.saved_settings = values
         self.toast_tone('Настройки сохранены', 'ok')
-        self.paint_utility()
         return True
 
     def lock_settings(self, locked):
@@ -1079,23 +1102,11 @@ class App(PetMixin, tk.Tk):
                 self.checking = False
                 if generation == self.generation:
                     self.result.set(result)
-                    self.react_pet('reply' if success else 'proxy_error')
-                    if not success:
-                        self.play_sound('error')
         except queue.Empty:
             pass
         try:
             while True:
                 self.finish_start(*self.start_results.get_nowait())
-        except queue.Empty:
-            pass
-        try:
-            while True:
-                token, config, model, text = self.pet_ai_results.get_nowait()
-                self.pet_ai_busy = False
-                if (token == self.pet_ai_generation and config == self.twigs['personality']
-                        and config['ai_phrases'] and model == self.twigs['model'] and text):
-                    self.pet_reaction.set(text[:240])
         except queue.Empty:
             pass
         if self.proxy and not self.proxy.is_alive():
@@ -1124,69 +1135,19 @@ class App(PetMixin, tk.Tk):
             self.results.put((generation, ok, text))
         threading.Thread(target=run, daemon=True).start()
 
-    # ---------------------------------------------------------- appearance
-    def set_theme(self, theme, key=None, color=None, persist=True):
-        """Recolour the running interface for the two built-in looks.
-
-        The violet palette is the product default; the monochrome one exists for
-        users who need less colour. Custom colours from the pet panel apply to
-        the four canvas colours and are re-applied to every widget.
-        """
-        palettes = {
-            'Фиолетовая': {'background': '#10002b', 'surface': '#240046', 'text': '#f5edff',
-                           'accent': '#c77dff'},
-            'Монохромная': {'background': '#161616', 'surface': '#242424', 'text': '#f2f2f2',
-                            'accent': '#cfcfcf'},
-        }
-        new = dict(self.twigs['colors'] if theme == 'Своя'
-                   else palettes.get(theme, palettes['Фиолетовая']))
-        if key and color:
-            new[key] = color
-        old = self.theme_colors
-        replacements = {old['background'].lower(): new['background'], old['surface'].lower(): new['surface'],
-                        old['text'].lower(): new['text'], old['accent'].lower(): new['accent']}
-
-        def recolor(widget):
-            for field in ('background', 'foreground', 'activebackground', 'activeforeground',
-                          'highlightbackground', 'highlightcolor', 'insertbackground', 'bg', 'fg'):
-                try:
-                    current = widget.cget(field)
-                    if isinstance(current, str) and current.lower() in replacements:
-                        widget.configure(**{field: replacements[current.lower()]})
-                except tk.TclError:
-                    pass
-            for child in widget.winfo_children():
-                if not isinstance(child, tk.Toplevel):
-                    recolor(child)
-        recolor(self)
-        self.theme_colors = new
-        self.twigs['theme'] = theme
-        self.twigs['colors'] = new
-        self.paint_brand()
-        self.paint_utility()
-        if self.current_page is not None:
-            self.show_page(self.page_key, force=True)
-        self.island.render()
-        if persist:
-            self.persist_twigs()
-
-    # ------------------------------------------------------- preferences hook
-    def open_twigs(self):
-        if self.twigs_window and self.twigs_window.winfo_exists():
-            self.twigs_window.lift()
-        else:
-            self.twigs_window = TwigsPanel(self)
-
-    def open_preferences(self):
-        self.open_twigs()
+    # --------------------------------------------------------- preferences
+    def save_preferences(self):
+        """Persist the two real toggles; everything else stays in settings."""
+        state = twigs_state.load()
+        state.update({'quiet': self.quiet, 'motion': self.motion, 'terms_seen': self.terms_seen})
         try:
-            self.twigs_window.tabs.select(self.twigs_window.prefs_tab)
-        except (tk.TclError, AttributeError):
+            twigs_state.save(state)
+        except OSError:
             pass
 
     # ------------------------------------------------------------- life cycle
     def show_terms(self):
-        if self.twigs['terms_seen']:
+        if self.terms_seen:
             return
         window = tk.Toplevel(self)
         window.title('Информация и правила Tw1gss')
@@ -1212,11 +1173,8 @@ class App(PetMixin, tk.Tk):
         row.pack(fill='x')
 
         def finish():
-            if self.twigs['observe']:
-                self.twigs['observe'] = False
-                self.observation_changed()
-            self.twigs['terms_seen'] = True
-            self.persist_twigs()
+            self.terms_seen = True
+            self.save_preferences()
             window.destroy()
         RoundButton(row, 'Полные правила', lambda: display(privacy_text.DETAILS), kind='ghost',
                     height=40).pack(side='left')
@@ -1231,11 +1189,10 @@ class App(PetMixin, tk.Tk):
         splash.resizable(False, False)
         canvas = tk.Canvas(splash, width=360, height=280, bg=BG, highlightthickness=0)
         canvas.pack()
-        canvas.create_oval(110, 40, 250, 180, fill=mix(BG, ACCENT_DEEP, .45), outline=BORDER_SOFT)
-        canvas.create_image(180, 110, image=self.pet_image)
+        canvas.create_oval(110, 40, 250, 180, fill=mix(BG, ACCENT_DEEP, .35), outline=BORDER_SOFT)
+        art.shield(canvas, 180, 108, size=78, color=ACCENT2, width=2.6)
         canvas.create_text(180, 210, text='TW1GSS', fill=TEXT, font=font(24, 'bold'))
-        canvas.create_text(180, 240, text='VPN · DPI · Твигс', fill=ACCENT2, font=font(9, 'bold'))
-        self.play_sound('startup')
+        canvas.create_text(180, 240, text='VPN · DPI', fill=ACCENT2, font=font(9, 'bold'))
         done = [False]
 
         def finish():
@@ -1246,17 +1203,15 @@ class App(PetMixin, tk.Tk):
             self.after(150, self.show_terms)
         RoundButton(splash, 'Продолжить', finish, kind='ghost', height=38).pack(pady=6)
         splash.protocol('WM_DELETE_WINDOW', finish)
-        if not self.twigs['motion']:
+        if not self.motion:
             self.after(1400, finish)
 
     def close(self):
         self.closing.set()
-        if self.desktop_pet_window:
-            self.hide_desktop_pet()
         if self.pending_proxy:
             self.pending_proxy.stop()
             self.pending_proxy = None
-        self.persist_twigs()
+        self.save_preferences()
         if self.proxy:
             self.proxy.stop()
         self.destroy()

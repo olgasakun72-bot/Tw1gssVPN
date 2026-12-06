@@ -127,7 +127,7 @@ class IslandTests(unittest.TestCase):
         island.render()
         texts = canvas.texts()
         self.assertIn('Сервер не выбран', texts)
-        self.assertIn('Нажмите, чтобы выбрать сервер', texts)
+        self.assertIn('Нажмите — список серверов', texts)
         # the only control is the capsule itself: no Connect/Disconnect pill inside
         self.assertNotIn('Подключиться', texts)
         self.assertNotIn('Отключить', texts)
@@ -139,7 +139,7 @@ class IslandTests(unittest.TestCase):
         island._click(type('E', (), {'x': 100, 'y': 30})())
         self.assertTrue(island.expanded)
         texts = canvas.texts()
-        self.assertIn('Выбор сервера', texts)
+        self.assertIn('Наши серверы', texts)
         self.assertIn('Berlin · DE', texts)
         self.assertIn('Meppel · NL', texts)
         # own server row is always last, below our list
@@ -149,11 +149,12 @@ class IslandTests(unittest.TestCase):
         servers = [FakeServer('DE', 'Berlin'), FakeServer('NL', 'Meppel')]
         island, _canvas = draw_island(640, servers)
         island.expanded = True
-        rows, own = island._row_rects()
+        rows, own, action = island._row_rects()
         self.assertEqual(len(rows), 2)
         self.assertGreater(own[1], rows[-1][3])
+        self.assertIsNone(action)          # no disconnect row while offline
         island.scroll = 0
-        self.assertEqual(island._visible_slice()[1], servers)
+        self.assertEqual(island._visible()[1], servers)
 
     def test_online_island_shows_uptime_and_speed_without_a_disconnect_button(self):
         island, canvas = draw_island(900)

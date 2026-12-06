@@ -132,5 +132,20 @@
   "Подключение…": "Connecting…",
   "Нажмите круглую кнопку, чтобы подключиться.": "Press the round button to connect.",
   "Выберите сервер в капсуле сверху и нажмите кнопку.": "Pick a server in the capsule above, then press the button.",
-  "Список стран приходит из Supabase.": "The country list comes from Supabase."
+  "Список стран приходит из Supabase.": "The country list comes from Supabase.",
+  "Отключиться": "Disconnect",
+  "Нажмите — список серверов": "Tap for the server list",
+  "Выберите страну — нажмите на строку": "Pick a country — tap a row",
+  "нажмите, чтобы включить": "tap to turn on",
+  "нажмите, чтобы отключить": "tap to turn off",
+  "проверяем сервер": "checking the server",
+  "Анимации": "Animations",
+  "Тихий режим": "Quiet mode",
+  "Плавное появление страниц и выезд панели.": "Pages fade in and the panel slides out.",
+  "Без звуков и лишних подсказок.": "No sounds and fewer pop-ups.",
+  "кнопка подключения": "the connect button",
+  "список стран и свой VPS": "countries and your own VPS",
+  "режим, порт, белые списки": "mode, port, allowlists",
+  "как настроить браузер": "how to set up the browser",
+  "страница проекта": "project page"
 }

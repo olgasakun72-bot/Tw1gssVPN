@@ -43,11 +43,11 @@ jobs:
           f=test-output.txt
           { echo 'CI test failure (first 2500 chars):'; head -c 2500 "$f"; echo; echo '... (tail):'; tail -c 2500 "$f"; } > /tmp/tail.txt
           gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -f body="$(cat /tmp/tail.txt)" >/dev/null || true
-      - run: python -m compileall -q tw1gss.py pet_view.py widgets.py theme.py ui_helpers.py engine.py settings.py proxy_check.py twigs_panel.py twigs_state.py local_assistant.py observer.py privacy_text.py pet_personality.py mascot.py desktop_pet.py i18n.py udp_relay.py whitelist.py servers.py updater.py integrity.py
+      - run: python -m compileall -q tw1gss.py art.py widgets.py theme.py ui_helpers.py engine.py settings.py proxy_check.py twigs_state.py privacy_text.py i18n.py udp_relay.py whitelist.py servers.py updater.py integrity.py
       - name: Smoke test desktop interface
         if: runner.os == 'Windows'
         run: >-
-          python -c "import copy, tw1gss, twigs_state, updater; twigs_state.load = lambda: {**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}; twigs_state.save = lambda value: None; tw1gss.updater.check_for_update = lambda *a, **k: None; app = tw1gss.App(); app.update(); [app.show_page(page) or app.update() for page in ('servers','settings','help','home')]; app.apply_layout(380); app.show_page('settings'); app.update(); app.open_twigs(); app.update(); app.twigs_window.close(); app.close()"
+          python -c "import copy, tw1gss, twigs_state; twigs_state.load = lambda: {**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}; twigs_state.save = lambda value: None; tw1gss.updater.check_for_update = lambda *a, **k: None; app = tw1gss.App(); app.update(); [app.show_page(page) or app.update() for page in ('servers','settings','help','home')]; app.apply_layout(380); app.toggle_drawer(True); app.update(); app.toggle_drawer(False); app.update(); app.island.toggle_expanded(True); app.update(); app.close()"
   build:
     runs-on: windows-latest
     needs: test
@@ -57,7 +57,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install pyinstaller==6.12.0 "winrt-Windows.Media.Control==3.2.1" "winrt-Windows.Foundation==3.2.1" "winrt-Windows.Foundation.Collections==3.2.1" "winrt-Windows.Media==3.2.1" "winrt-Windows.Storage.Streams==3.2.1"
-      - run: pyinstaller --noconfirm --clean --onefile --windowed --noupx --optimize 2 --exclude-module unittest --exclude-module pydoc --exclude-module distutils --collect-submodules winrt --name Tw1gssDPI --icon assets/twigs.ico --add-data "VERSION;." --add-data "assets/twigs.png;assets" --add-data "assets/twigs_frames;assets/twigs_frames" --add-data "assets/sounds;assets/sounds" --add-data "locales;locales" tw1gss.py
+      - run: pyinstaller --noconfirm --clean --onefile --windowed --noupx --optimize 2 --exclude-module unittest --exclude-module pydoc --exclude-module distutils --collect-submodules winrt --name Tw1gssDPI --icon assets/twigs.ico --add-data "VERSION;." --add-data "assets/logo.png;assets" --add-data "locales;locales" tw1gss.py
       - name: Smoke test packaged executable
         shell: pwsh
         run: |

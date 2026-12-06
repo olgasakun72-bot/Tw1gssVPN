@@ -11,7 +11,7 @@ try:
     import tkinter
     import tw1gss
     import twigs_state
-    from widgets import Island
+    from widgets import Drawer, Island
 except ImportError:
     tkinter = None
     tw1gss = None
@@ -72,12 +72,6 @@ class WindowTests(unittest.TestCase):
                 self.update_and_settle(app)
                 self.assertEqual(app.island.state['status'], 'off')
                 self.assertEqual(app.address.get(), 'Нет активного адреса')
-                app.open_twigs()
-                app.update()
-                self.assertFalse(app.twigs['observe'])
-                app.twigs_window.do_pet('feed')
-                self.assertEqual(app.twigs['pet']['actions'], 1)
-                app.twigs_window.close()
             finally:
                 app.close()
 
@@ -187,133 +181,64 @@ class WindowTests(unittest.TestCase):
             finally:
                 app.close()
 
-    def test_personality_controls_and_stale_ai_replies(self):
-        with patch('tw1gss.load_settings', return_value={'port': '1080', 'preset': 'TCP: разделение', 'url': 'https://example.com/'}), \
+    def test_round_button_and_drawer_are_the_interface(self):
+        with patch('tw1gss.load_settings', return_value=dict(BASE_SETTINGS)), \
              patch('tw1gss.save_settings'), \
-             patch('twigs_state.load', return_value={**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}), \
+             patch('tw1gss.updater.check_for_update', return_value=None), \
+             patch('twigs_state.load', return_value=quiet_twigs()), \
              patch('twigs_state.save'):
             app = tw1gss.App()
-            release = threading.Event()
             try:
-                app.open_twigs()
                 app.update()
-                panel = app.twigs_window
-                panel.personality_preset.set('Дерзкая')
-                panel.select_personality_preset()
-                self.assertEqual(app.twigs['personality']['traits']['boldness'], 2)
-                self.assertFalse(app.twigs['personality']['adult'])
-                panel.trait_vars['warmth'].set(2)
-                panel.change_traits()
-                self.assertEqual(app.twigs['personality']['preset'], 'Своя')
-                panel.adult_var.set(True)
-                with patch('twigs_panel.messagebox.askyesno', return_value=False):
-                    panel.toggle_adult()
-                self.assertFalse(app.twigs['personality']['adult'])
-                panel.adult_var.set(True)
-                with patch('twigs_panel.messagebox.askyesno', return_value=True):
-                    panel.toggle_adult()
-                panel.profanity_var.set(True)
-                panel.insults_var.set(True)
-                panel.save_personality()
-                self.assertTrue(app.twigs['personality']['profanity'])
-                panel.adult_var.set(False)
-                panel.toggle_adult()
-                self.assertFalse(app.twigs['personality']['profanity'])
-                self.assertFalse(app.twigs['personality']['insults'])
-                # A slow local model cannot overwrite a newer interaction.
-                panel.ai_phrases_var.set(True)
-                panel.save_personality()
-                app.twigs['model'] = 'local-test'
-                def answer(*args, **kwargs):
-                    release.wait(3)
-                    return 'Устаревшая реплика'
-                with patch('pet_view.local_assistant.chat', side_effect=answer) as chat:
-                    app.interact_pet('feed')
-                    self.assertTrue(app.pet_ai_busy)
-                    newer = app.interact_pet('pet')
-                    release.set()
-                    deadline = time.monotonic() + 5
-                    while app.pet_ai_busy and time.monotonic() < deadline:
-                        app.update()
-                        time.sleep(.03)
-                    self.assertFalse(app.pet_ai_busy)
-                    self.assertEqual(app.pet_reaction.get(), newer)
-                    self.assertEqual(chat.call_count, 1)
-                    self.assertNotIn('context', chat.call_args.kwargs)
+                # the big round button is the only connect control
+                self.assertEqual(app.page_key, 'home')
+                self.assertEqual(app.power.state, 'off')
+                self.assertFalse(hasattr(app, 'react_pet'))
+                self.assertFalse(hasattr(app, 'pet_image'))
+                # drawer opens with an animated slide and closes with its X
+                app.toggle_drawer(True)
+                self.assertTrue(app.drawer_open)
+                self.assertEqual(len(app.drawer.items), 5)
+                self.assertIn('Сайт', [item[1] for item in app.drawer.items])
+                app.drawer.animate(True, Drawer.STEPS)
+                self.assertEqual(app.drawer.slide, 1.0)
+                app.drawer._click(type('E', (), {'x': app.drawer.WIDTH - 30, 'y': 36})())
+                self.assertFalse(app.drawer_open)
+                # pages keep their own island and the island is the picker
+                for key in ('servers', 'settings', 'help', 'home'):
+                    app.show_page(key)
+                    app.update()
+                    self.assertIsNotNone(app.island)
+                self.assertFalse(app.island.expanded)
+                app.island.toggle_expanded(True)
+                self.assertTrue(app.island.expanded)
+                self.assertIsNone(app.island._row_rects()[2])   # offline: no disconnect row
             finally:
-                release.set()
                 app.close()
 
-    def test_desktop_pet_minimize_restore_and_privacy(self):
-        with patch('tw1gss.load_settings', return_value={'port': '1080', 'preset': 'TCP: разделение', 'url': 'https://example.com/'}), \
+    def test_quiet_and_motion_preferences_are_saved(self):
+        saved = {}
+        with patch('tw1gss.load_settings', return_value=dict(BASE_SETTINGS)), \
              patch('tw1gss.save_settings'), \
-             patch('twigs_state.load', return_value={**copy.deepcopy(twigs_state.DEFAULT), 'terms_seen': True, 'splash': False}), \
-             patch('twigs_state.save'), patch('pet_view.observer.snapshot') as observe:
+             patch('tw1gss.updater.check_for_update', return_value=None), \
+             patch('twigs_state.load', return_value=quiet_twigs()), \
+             patch('twigs_state.save', side_effect=lambda value: saved.update(value)) as save:
             app = tw1gss.App()
             try:
                 app.update()
-                # Test the real window manager minimize path, not just the state logic.
-                app.open_twigs()
+                app.show_page('settings')
                 app.update()
-                panel = app.twigs_window
-                app.iconify()
-                deadline = time.monotonic() + 5
-                while (not app.desktop_pet_window or not app.desktop_pet_window.winfo_ismapped()) and time.monotonic() < deadline:
-                    app.update()
-                    time.sleep(.03)
-                if app.desktop_pet_window is None:
-                    # Minimal windows without a window manager never deliver the
-                    # Unmap notification; exercise the same handler explicitly.
-                    app.sync_desktop_pet()
-                self.assertEqual(app.state(), 'iconic')
-                self.assertIsNotNone(app.desktop_pet_window)
-                self.assertTrue(app.desktop_pet_window.winfo_ismapped())
-                self.assertEqual(panel.state(), 'withdrawn')
-                self.assertFalse(app.twigs['observe'])
-                observe.assert_not_called()
-                desktop = app.desktop_pet_window
-                for name in ('neutral', 'happy', 'sleep', 'surprise', 'curious', 'shy', 'thoughtful', 'excited', 'sad'):
-                    self.assertIsNot(desktop.view.images[name], app.pet_image)
-                desktop.perform('pet')
-                self.assertEqual(app.twigs['pet']['actions'], 1)
-                self.assertEqual(desktop.view.current_action, 'pet')
-                desktop.perform('sleep')
-                self.assertTrue(app.twigs['pet']['sleeping'])
-                self.assertEqual(desktop.view.itemcget(desktop.view.sprite, 'image'), str(desktop.view.images['sleep']))
-                desktop.perform('wake')
-                self.assertFalse(app.twigs['pet']['sleeping'])
-                app.twigs['motion'] = False
-                desktop.perform('pet')
-                desktop.view.draw()
-                self.assertEqual(desktop.view.coords(desktop.view.sprite), [84.0, 83.0])
-                self.assertEqual(desktop.view.itemcget(desktop.view.particle, 'text'), '')
-                app.twigs['motion'] = True
-                app.twigs['observe'] = True
-                desktop.refresh()
-                self.assertIn('НАБЛЮДЕНИЕ', desktop.status.get())
-                with patch('desktop_pet.messagebox.askyesno', return_value=False):
-                    desktop.hide_for_now()
-                self.assertIs(app.desktop_pet_window, desktop)
-                self.assertTrue(app.twigs['observe'])
-                with patch('desktop_pet.messagebox.askyesno', return_value=True):
-                    desktop.hide_for_now()
-                self.assertFalse(app.twigs['observe'])
-                self.assertIsNone(app.desktop_pet_window)
-                app.restore_from_desktop()
-                app.update()
-                self.assertIsNone(app.desktop_pet_window)
-                self.assertEqual(app.state(), 'normal')
-                self.assertEqual(panel.state(), 'normal')
-                panel.close()
-                app.twigs['desktop_pet'] = False
-                app.twigs['observe'] = True
-                with patch.object(app, 'state', return_value='iconic'):
-                    app.sync_desktop_pet()
-                self.assertIsNone(app.desktop_pet_window)
-                self.assertFalse(app.twigs['observe'])
+                app.motion_var.set(False)
+                app.on_motion()
+                app.quiet_var.set(True)
+                app.on_quiet()
+                self.assertFalse(app.motion)
+                self.assertTrue(app.quiet)
+                self.assertTrue(saved['quiet'])
+                self.assertFalse(saved['motion'])
+                self.assertGreaterEqual(save.call_count, 2)
             finally:
                 app.close()
-
 
 
 if __name__ == '__main__':
