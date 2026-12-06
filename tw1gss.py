@@ -613,6 +613,7 @@ class App:
                                               daemon=True)
         self.server_thread.start()
         self.window = None
+        self.browser_process = None
         self.engine.check_updates()
 
     def tick(self):
@@ -623,15 +624,23 @@ class App:
                 pass
 
     def show(self):
-        """Open the interface: native window if available, else a browser app window."""
+        """Open the interface: native window if available, else a browser app window.
+
+        Every failure path must leave a working interface: no pywebview, no
+        WebView2, no display or a broken GUI backend all fall through to the
+        installed browser, and the browser fallback itself never raises.
+        """
         try:
             from webview import create_window, start            # pywebview, optional
+        except Exception:                    # not installed / no runtime here
+            return self._show_browser_app()
+        try:
             self.window = create_window('Tw1gss', self.url, width=1080, height=760,
                                         min_size=(380, 560), background_color='#10002b',
                                         text_select=False, confirm_close=False)
             start(gui=self._gui_hint(), private_mode=True)
             return 'window'
-        except Exception:                    # no runtime, no display, no WebView2
+        except Exception:                    # no display, no WebView2, broken backend
             self.window = None
             return self._show_browser_app()
 
@@ -646,15 +655,16 @@ class App:
     def _show_browser_app(self):
         """A chromeless Edge/Chrome window looks like a real app; a tab is the fallback."""
         profile = Path(tempfile.gettempdir()) / 'Tw1gss-window'
-        for name in _BROWSERS:
+        for name in BROWSER_NAMES:
             executable = _find_browser(name)
             if not executable:
                 continue
             try:
-                subprocess.Popen([str(executable), f'--app={self.url}',
-                                  '--window-size=1080,760', f'--user-data-dir={profile}',
-                                  '--no-first-run', '--no-default-browser-check'],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.browser_process = subprocess.Popen(
+                    [str(executable), f'--app={self.url}',
+                     '--window-size=1080,760', f'--user-data-dir={profile}',
+                     '--no-first-run', '--no-default-browser-check'],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return 'app-window'
             except OSError:
                 continue
@@ -670,6 +680,7 @@ class App:
             self.engine.stop()
         finally:
             self.httpd.shutdown()
+            self.httpd.server_close()
 
 
 def main(argv=None):
@@ -694,6 +705,26 @@ def main(argv=None):
         # pywebview kept its own event loop until the window was closed.
         app.close()
         return 0
+    if mode == 'app-window' and app.browser_process is not None:
+        # Closing the browser window closes the program — no hidden process.
+        # A browser that hands the window to an already running instance exits
+        # at once; in that case keep serving like the tab fallback below.
+        threading.Thread(target=app.tick, daemon=True).start()
+        try:
+            app.browser_process.wait(timeout=3)
+            detached = True
+        except subprocess.TimeoutExpired:
+            detached = False
+        except KeyboardInterrupt:
+            app.close()
+            return 0
+        if not detached:
+            try:
+                app.browser_process.wait()
+            except KeyboardInterrupt:
+                pass
+            app.close()
+            return 0
     # Browser window or tab: keep serving until the user stops the program.
     print(f'Tw1gss запущен: {app.url}  (Ctrl+C — выход)')
     try:

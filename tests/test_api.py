@@ -1,12 +1,14 @@
 """HTTP interface tests: the web UI talks to ``tw1gss.App`` over loopback only."""
 import json
 import os
+import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import tw1gss
@@ -180,7 +182,7 @@ class ApiTest(unittest.TestCase):
         self.assertIn('подключитесь', payload['error'])
 
     def test_catalog_refresh_starts_in_background(self):
-        with patch('servers.fetch', return_value=[]) as fetch:
+        with patch('servers.fetch', return_value=[]):
             status, _ = self.call('/api/catalog/refresh', 'POST', {})
             self.assertEqual(status, 200)
             for _ in range(60):
@@ -198,6 +200,73 @@ class ApiTest(unittest.TestCase):
                 return state
             deadline.wait(0.1)
         self.fail('status never reached %s: %s' % (wanted, self.state()['status']))
+
+
+class WindowFallbackTest(unittest.TestCase):
+    """``App.show()`` must always end with a working interface, never a crash."""
+
+    def setUp(self):
+        self.config = tempfile.TemporaryDirectory()
+        self.env = patch.dict(os.environ, {'APPDATA': self.config.name,
+                                          'XDG_CONFIG_HOME': self.config.name})
+        self.env.start()
+        self.app = tw1gss.App()
+
+    def tearDown(self):
+        self.app.close()
+        self.env.stop()
+        self.config.cleanup()
+
+    def test_missing_webview_opens_a_browser_window(self):
+        with patch.dict(sys.modules, {'webview': None}), \
+                patch.object(tw1gss, 'BROWSER_NAMES', ('msedge',)), \
+                patch.object(tw1gss, '_find_browser', return_value=Path('/usr/bin/msedge')), \
+                patch.object(tw1gss.subprocess, 'Popen') as popen:
+            self.assertEqual(self.app.show(), 'app-window')
+        command = popen.call_args[0][0]
+        self.assertIn('--app=http://127.0.0.1:', command[1])
+        self.assertTrue(any(item.startswith('--user-data-dir=') for item in command))
+
+    def test_missing_webview_and_no_browser_falls_back_to_a_tab(self):
+        with patch.dict(sys.modules, {'webview': None}), \
+                patch.object(tw1gss, '_find_browser', return_value=None), \
+                patch.object(tw1gss.webbrowser, 'open') as opener:
+            self.assertEqual(self.app.show(), 'browser')
+        self.assertEqual(opener.call_args[0][0], self.app.url)
+
+    def test_broken_webview_backend_falls_back(self):
+        fake = SimpleNamespace(create_window=lambda *a, **k: SimpleNamespace(),
+                               start=lambda *a, **k: (_ for _ in ()).throw(RuntimeError('no display')))
+        with patch.dict(sys.modules, {'webview': fake}), \
+                patch.object(tw1gss, 'BROWSER_NAMES', ()), \
+                patch.object(tw1gss.webbrowser, 'open') as opener:
+            self.assertEqual(self.app.show(), 'browser')
+        self.assertTrue(opener.called)
+
+    def test_show_never_raises_without_any_browser(self):
+        with patch.dict(sys.modules, {'webview': None}), \
+                patch.object(tw1gss, 'BROWSER_NAMES', ()), \
+                patch.object(tw1gss.webbrowser, 'open', side_effect=OSError('no xdg-open')):
+            self.assertEqual(self.app.show(), 'browser')
+
+    def test_closing_the_browser_window_closes_the_program(self):
+        def wait(timeout=None):
+            if timeout is not None:                 # window still open at first
+                raise tw1gss.subprocess.TimeoutExpired('msedge', timeout)
+            return 0                                # then the user closed it
+
+        process = SimpleNamespace(wait=wait, terminate=lambda: None)
+        with patch.dict(sys.modules, {'webview': None}), \
+                patch.object(tw1gss, 'BROWSER_NAMES', ('msedge',)), \
+                patch.object(tw1gss, '_find_browser', return_value=Path('/usr/bin/msedge')), \
+                patch.object(tw1gss.subprocess, 'Popen', return_value=process):
+            self.assertEqual(tw1gss.main([]), 0)
+
+    def test_browser_names_are_used_by_the_lookup(self):
+        with patch.object(tw1gss, '_find_browser', return_value=None) as finder:
+            self.app._show_browser_app()
+        tried = [call[0][0] for call in finder.call_args_list]
+        self.assertEqual(tried, list(tw1gss.BROWSER_NAMES))
 
 
 class UiFilesTest(unittest.TestCase):
