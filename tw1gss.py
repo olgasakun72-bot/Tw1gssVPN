@@ -67,7 +67,7 @@ class DisplayVar(tk.StringVar):
         super().set(self.translate(value))
 
 
-class App(PetMixin, tk.Tk):
+class App(tk.Tk):
     def __init__(self):
         integrity.prefer_packaged_python()
         super().__init__()
