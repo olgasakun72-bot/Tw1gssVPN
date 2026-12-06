@@ -71,10 +71,17 @@ jobs:
             --add-data "VERSION;." --add-data "ui;ui" `
             --add-data "assets/logo.png;assets" `
             --add-data "locales;locales" tw1gss.py
-          $process = Start-Process -FilePath "dist/Tw1gssDPI.exe" -PassThru
-          Start-Sleep -Seconds 8
+          $process = Start-Process -FilePath "dist/Tw1gssDPI.exe" -ArgumentList '--serve','--port','8765' -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 25; $i++) {
+            try {
+              $page = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8765/' -TimeoutSec 3
+              if ($page.Content -match 'app.js') { $ok = $true; break }
+            } catch { Start-Sleep -Seconds 1 }
+          }
           if ($process.HasExited) { throw "Packaged app exited with code $($process.ExitCode)" }
           Stop-Process -Id $process.Id -Force
+          if (-not $ok) { throw 'Packaged app did not serve the interface' }
           New-Item -ItemType Directory -Force -Path release-package/assets | Out-Null
           Copy-Item dist/Tw1gssDPI.exe,README.md,VERSION release-package/
           Copy-Item -Recurse docs release-package/docs
@@ -110,18 +117,28 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           pyinstaller --noconfirm --clean --onedir --windowed --noupx --optimize 2 --exclude-module unittest --exclude-module pydoc --exclude-module distutils --exclude-module lib2to3 --exclude-module sqlite3 --name Tw1gssDPI --add-data 'VERSION:.' --add-data 'ui:ui' --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
-          sh -c 'dist/Tw1gssDPI/Tw1gssDPI & pid=$!; sleep 8; kill -0 "$pid" && kill "$pid"'
+          dist/Tw1gssDPI/Tw1gssDPI --serve --port 8765 &
+          pid=$!
+          for i in $(seq 1 20); do
+            if curl -fsS -H 'X-Tw1gss: 1' http://127.0.0.1:8765/api/state > /tmp/state.json; then break; fi
+            sleep 1
+          done
+          python -c "import json; state = json.load(open('/tmp/state.json')); assert state['api'] == 1; print('api ok', state['version'])"
+          kill $pid
           cp VERSION dist/Tw1gssDPI/VERSION
           tar -C dist -czf Tw1gssDPI-Linux-x86_64.tar.gz Tw1gssDPI
       - name: Build macOS
         if: runner.os == 'macOS'
         run: |
           pyinstaller --noconfirm --clean --onedir --windowed --noupx --optimize 2 --exclude-module unittest --exclude-module pydoc --exclude-module distutils --exclude-module lib2to3 --exclude-module sqlite3 --name Tw1gssDPI --add-data 'VERSION:.' --add-data 'ui:ui' --add-data 'assets:assets' --add-data 'locales:locales' tw1gss.py
-          dist/Tw1gssDPI.app/Contents/MacOS/Tw1gssDPI &
+          dist/Tw1gssDPI.app/Contents/MacOS/Tw1gssDPI --serve --port 8765 &
           pid=$!
-          sleep 8
-          kill -0 "$pid"
-          kill "$pid"
+          for i in $(seq 1 20); do
+            if curl -fsS -H 'X-Tw1gss: 1' http://127.0.0.1:8765/api/state > /tmp/state.json; then break; fi
+            sleep 1
+          done
+          python -c "import json; state = json.load(open('/tmp/state.json')); assert state['api'] == 1; print('api ok', state['version'])"
+          kill $pid
           cd dist
           zip -qry ../Tw1gssDPI-macOS-$(uname -m).zip Tw1gssDPI.app
       - uses: actions/upload-artifact@v4

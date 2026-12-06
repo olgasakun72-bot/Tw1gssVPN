@@ -40,7 +40,20 @@ jobs:
       - run: python -m compileall -q tw1gss.py ui_helpers.py engine.py settings.py proxy_check.py twigs_state.py privacy_text.py i18n.py udp_relay.py whitelist.py servers.py updater.py integrity.py
       - name: Smoke test the web interface
         shell: bash
-        run: python -c "import json, tempfile, os, urllib.request; os.environ['APPDATA']=tempfile.mkdtemp(); import tw1gss; app = tw1gss.App(); opener = urllib.request.build_opener(); request = urllib.request.Request(app.url + 'api/state', headers={'X-Tw1gss': '1'}); state = json.load(opener.open(request, timeout=10)); page = opener.open(app.url).read().decode(); assert state['api'] == 1 and 'app.js' in page, 'web interface broken'; app.close(); print('web interface ok', state['version'])"
+        run: |
+          python - <<'PY'
+          import json, os, tempfile, urllib.request
+          os.environ['APPDATA'] = tempfile.mkdtemp()
+          import tw1gss
+          app = tw1gss.App()
+          request = urllib.request.Request(app.url + 'api/state', headers={'X-Tw1gss': '1'})
+          state = json.load(urllib.request.urlopen(request, timeout=10))
+          page = urllib.request.urlopen(app.url, timeout=10).read().decode('utf-8')
+          assert state['api'] == 1, 'api version mismatch'
+          assert 'app.js' in page, 'web interface was not served'
+          app.close()
+          print('web interface ok', state['version'])
+          PY
   build:
     runs-on: windows-latest
     needs: test
@@ -54,10 +67,17 @@ jobs:
       - name: Smoke test packaged executable
         shell: pwsh
         run: |
-          $process = Start-Process -FilePath "dist/Tw1gssDPI.exe" -PassThru
-          Start-Sleep -Seconds 8
+          $process = Start-Process -FilePath "dist/Tw1gssDPI.exe" -ArgumentList '--serve','--port','8765' -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 25; $i++) {
+            try {
+              $state = Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/state' -Headers @{ 'X-Tw1gss' = '1' } -TimeoutSec 3
+              if ($state.api -eq 1) { $ok = $true; break }
+            } catch { Start-Sleep -Seconds 1 }
+          }
           if ($process.HasExited) { throw "The packaged app exited on startup with code $($process.ExitCode)" }
           Stop-Process -Id $process.Id -Force
+          if (-not $ok) { throw 'The packaged app did not answer on its local API' }
       - uses: actions/upload-artifact@v4
         with:
           name: Tw1gssDPI-Windows

@@ -35,7 +35,15 @@ jobs:
       - name: Smoke test Linux executable
         if: runner.os == 'Linux'
         run: |
-          sh -c 'dist/Tw1gssDPI/Tw1gssDPI & pid=$!; sleep 8; kill -0 "$pid" && kill "$pid"'
+          dist/Tw1gssDPI/Tw1gssDPI --serve --port 8765 &
+          pid=$!
+          for i in $(seq 1 20); do
+            if curl -fsS -H 'X-Tw1gss: 1' http://127.0.0.1:8765/api/state > /tmp/state.json; then break; fi
+            sleep 1
+          done
+          python -c "import json; state = json.load(open('/tmp/state.json')); assert state['api'] == 1; print('api ok', state['version'])"
+          curl -fsS http://127.0.0.1:8765/ | grep -q 'app.js'
+          kill $pid
       - name: Build macOS preview
         if: runner.os == 'macOS'
         run: |
@@ -45,11 +53,14 @@ jobs:
       - name: Smoke test macOS executable
         if: runner.os == 'macOS'
         run: |
-          dist/Tw1gssDPI.app/Contents/MacOS/Tw1gssDPI &
+          dist/Tw1gssDPI.app/Contents/MacOS/Tw1gssDPI --serve --port 8765 &
           pid=$!
-          sleep 8
-          kill -0 "$pid"
-          kill "$pid"
+          for i in $(seq 1 20); do
+            if curl -fsS -H 'X-Tw1gss: 1' http://127.0.0.1:8765/api/state > /tmp/state.json; then break; fi
+            sleep 1
+          done
+          python -c "import json; state = json.load(open('/tmp/state.json')); assert state['api'] == 1; print('api ok', state['version'])"
+          kill $pid
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

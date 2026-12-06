@@ -658,7 +658,10 @@ class App:
                 return 'app-window'
             except OSError:
                 continue
-        webbrowser.open(self.url)
+        try:
+            webbrowser.open(self.url)
+        except Exception:              # no browser on this machine at all
+            pass
         return 'browser'
 
     def close(self):
