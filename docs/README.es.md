@@ -6,7 +6,7 @@ Tw1gss es un proxy SOCKS5 local, gratuito y experimental con motor propio, sin s
 
 ## Descarga
 
-Las versiones preliminares y sus sumas SHA-256 están en [Releases](https://github.com/olgasakun72-bot/Tw1gssVPN/releases). Hay compilaciones de escritorio para Windows x64, Linux x86-64 y macOS arm64 sin firmar; macOS no está notarizado. El APK para Android 8 o posterior tiene firma de depuración y es solo para pruebas. El archivo de iOS es **solo para el simulador Apple Silicon**, no es un IPA para iPhone. Las demás plataformas aún no están disponibles.
+Los archivos y las sumas SHA-256 están en [Releases](https://github.com/olgasakun72-bot/Tw1gssVPN/releases). Desde 0.4.0 las versiones son **solo para PC**: Windows x64, Linux x86-64 y macOS arm64, todas sin firmar; macOS no está notarizado. Las fuentes móviles siguen en `mobile/` y se compilan a mano con el workflow Mobile previews, pero todavía no forman parte de una versión numerada.
 
 ## Conexión
 

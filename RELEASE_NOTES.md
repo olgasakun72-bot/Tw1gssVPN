@@ -19,7 +19,7 @@
 
 ### Тесты
 
-`python -m unittest discover -s tests` — 114 тестов, все проходят. Новый `tests/test_api.py` поднимает настоящее приложение на `127.0.0.1:0` и проверяет: отдачу `index.html`/`app.js`/`app.css`/`icon.svg`, запрет обхода каталога, обязательный заголовок клиента, отказ чужому `Origin`, форму состояния, сохранение настроек, добавление и удаление сервера, подключение и отключение, проверку сайта, обновление каталога. Отдельные тесты сверяют, что интерфейс не тянет Python-фреймворки, что весь JS-трафик идёт через одну функцию и что палитра на месте.
+`python -m unittest discover -s tests` — 121 тест, все проходят. Новый `tests/test_api.py` поднимает настоящее приложение на `127.0.0.1:0` и проверяет: отдачу `index.html`/`app.js`/`app.css`/`icon.svg`, запрет обхода каталога, обязательный заголовок клиента, отказ чужому `Origin`, форму состояния, сохранение настроек, добавление и удаление сервера, подключение и отключение, проверку сайта, обновление каталога. Отдельные тесты сверяют, что интерфейс не тянет Python-фреймворки, что весь JS-трафик идёт через одну функцию и что палитра на месте.
 
 ### Исправления
 
@@ -27,9 +27,15 @@
 - Программа живёт, пока открыто окно браузера, и закрывается вместе с ним; сервер на `127.0.0.1` закрывается вместе с приложением.
 - Добавлены тесты на все ветки открытия окна (нет `pywebview`, нет браузера, сломанный WebView, нет `xdg-open`, закрытие окна).
 
+### Только для ПК
+
+Релиз выпускается только для компьютеров: **Windows x64, Linux x86-64 и macOS arm64**. Мобильные сборки (Android и симулятор iOS) в этот релиз не входят — их исходники остаются в `mobile/` и собираются вручную через workflow **Mobile previews**. Файлов APK и iOS в релизе нет.
+
 ### Запуск
 
 - **Windows:** `Tw1gss-Setup-0.4.0.exe` — установка в профиль пользователя, обновление поверх без потери настроек.
+- **Linux:** распакуйте `Tw1gssDPI-Linux-x86_64.tar.gz` и запустите `Tw1gssDPI/Tw1gssDPI`.
+- **macOS:** распакуйте `Tw1gssDPI-macOS-arm64.zip`, откройте `Tw1gssDPI.app` (сборка не подписана и не нотариализована).
 - **Исходники:** `py -3 tw1gss.py`. Без `pywebview` откроется окно установленного браузера, поэтому программа работает и на голом Python.
 - **Отладка интерфейса:** `py -3 tw1gss.py --serve --port 8000` — только сервер, адрес печатается в консоль.
 
@@ -40,3 +46,7 @@
 - Системные настройки не меняются: браузер и другие программы настраиваются вручную (шаги есть на странице «Помощь»).
 - Сборки не подписаны; macOS-версия не нотариализована.
 - Английский интерфейс частичный, остальные тексты — на русском.
+
+### English
+
+Tw1gss 0.4.0 replaces the Python-drawn window with a real web interface: HTML/CSS/JS served by the Python engine over loopback HTTP, a permanent navigation rail (Home, Servers, Settings, Help), a server capsule with search, one large round connect button with live uptime and speed, and honest plain-language copy. The pet is gone, there is no blur anywhere, and the palette is still #10002b…#e0aaff. **This release is PC only** — Windows x64, Linux x86-64, macOS arm64; Android and iOS sources stay in the repository but are not part of this release. Starting without `pywebview` now opens the installed browser instead of crashing, and closing that window closes the program.
