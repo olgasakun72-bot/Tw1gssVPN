@@ -108,6 +108,94 @@ class RoundButton(tk.Canvas):
             self.command()
 
 
+class PowerButton(tk.Canvas):
+    """The one big control: a circular power button with a soft violet halo.
+
+    The label changes with state (``Подключиться`` / ``Подключение…`` /
+    ``Подключено``); the ring fills up while a connection is being established.
+    Everything is vector-drawn, so it stays crisp at any scale factor.
+    """
+
+    def __init__(self, parent, command=None, size=232, bg=None, **kwargs):
+        self.background = bg or parent['bg']
+        super().__init__(parent, width=size, height=size, bg=self.background,
+                         highlightthickness=0, bd=0, cursor='hand2', **kwargs)
+        self.size = size
+        self.command = command
+        self.state = 'off'          # off | connecting | on
+        self.hover = False
+        self.phase = 0.0
+        self.bind('<Configure>', lambda e: self.render())
+        self.bind('<Button-1>', lambda e: self._fire())
+        self.bind('<Enter>', lambda e: self._set_hover(True))
+        self.bind('<Leave>', lambda e: self._set_hover(False))
+        self.render()
+
+    def _set_hover(self, value):
+        if self.hover != value:
+            self.hover = value
+            self.render()
+
+    def _fire(self):
+        if self.state != 'connecting' and callable(self.command):
+            self.command()
+
+    def set_state(self, state):
+        if state != self.state:
+            self.state = state
+            self.render()
+
+    def tick(self):
+        """Animate the halo; called from the app timer while online/connecting."""
+        self.phase = (self.phase + 1) % 360
+        if self.state in ('on', 'connecting'):
+            self.render()
+
+    def render(self):
+        self.delete('all')
+        width = self.winfo_width() or self.size
+        height = self.winfo_height() or self.size
+        cx, cy = width / 2, height / 2
+        radius = min(width, height) / 2 - 10
+        online = self.state == 'on'
+        busy = self.state == 'connecting'
+        accent = OK if online else ACCENT
+        # halo: three rings of decreasing opacity, brightest when online
+        rings = 3 if online else (2 if busy else 1)
+        for layer in range(rings, 0, -1):
+            spread = layer * 9 + (3 if self.hover else 0)
+            self.create_oval(cx - radius - spread, cy - radius - spread,
+                             cx + radius + spread, cy + radius + spread,
+                             outline=mix(self.background, accent, 0.10 + 0.06 * layer), width=1)
+        # body: a violet gradient done as concentric ovals (no images, no blur)
+        steps = 14
+        for step in range(steps):
+            fraction = (step + 1) / steps
+            shade_color = mix(shade(accent if (online or busy) else ACCENT_DEEP, -0.45),
+                              self.background, 0.55 * (1 - fraction) + 0.05)
+            r = radius * (1 - step / (steps * 1.15))
+            self.create_oval(cx - r, cy - r, cx + r, cy + r, fill=shade_color, outline='')
+        if busy:
+            extent = -90 - int((self.phase % 360))
+            self.create_arc(cx - radius, cy - radius, cx + radius, cy + radius,
+                            start=-90, extent=extent, style='arc', outline=ACCENT2, width=3)
+        # ring outline
+        self.create_oval(cx - radius, cy - radius, cx + radius, cy + radius,
+                         outline=mix(accent, TEXT, .35) if self.hover else accent, width=2)
+        # power glyph
+        glyph = min(46.0, radius * 0.42)
+        top = cy - glyph * 0.62
+        self.create_arc(cx - glyph * 0.62, cy - glyph * 0.72, cx + glyph * 0.62, cy + glyph * 0.52,
+                        start=300, extent=300, style='arc', outline=TEXT, width=4)
+        self.create_line(cx, top - glyph * 0.12, cx, cy - glyph * 0.02, fill=TEXT, width=4,
+                         capstyle='round')
+        label = {'off': 'Подключиться', 'connecting': 'Подключение…', 'on': 'Подключено'}[self.state]
+        self.create_text(cx, cy + radius * 0.52, text=label, fill=TEXT, font=font(13, 'bold'))
+        if online:
+            self.create_text(cx, cy + radius * 0.52 + 20, text='нажмите, чтобы отключить',
+                             fill=mix(TEXT, self.background, .45), font=font(7))
+
+
 class Pill(tk.Canvas):
     """Small rounded label used for chips, counters and status marks."""
 
@@ -255,38 +343,50 @@ class Sparkline(tk.Canvas):
 
 
 class Island(tk.Canvas):
-    """The Dynamic Island: server picker, country, uptime and live speed.
+    """The Dynamic Island: the only connection control.
 
-    A single canvas keeps the capsule, text and hit areas perfectly aligned and
-    lets the layout collapse gracefully: on narrow screens it stacks into three
-    rows, on wide screens it shows country, timer, speed and sparkline side by
-    side.
+    Collapsed it shows the status dot, the selected server (or ``Сервер не
+    выбран``) and, while online, uptime and live speed. Clicking anywhere on the
+    capsule expands it into a sheet with every catalogue server and a separate
+    ``Выбрать свой сервер`` row at the bottom. The sheet paints itself on the same
+    canvas and is laid over the page, so no extra windows are involved.
     """
 
     def __init__(self, parent, app, **kwargs):
-        super().__init__(parent, height=76, bg=BG, highlightthickness=0, bd=0, **kwargs)
+        super().__init__(parent, height=72, bg=BG, highlightthickness=0, bd=0,
+                         cursor='hand2', **kwargs)
         self.app = app
         self.state = {
-            'status': 'off', 'country': '—', 'city': '', 'server': 'Выбрать сервер',
-            'uptime': '—', 'speed': '0', 'route': 'Локально',
+            'status': 'off', 'country': '—', 'city': '', 'server': 'Сервер не выбран',
+            'uptime': '—', 'speed': '0 КБ/с', 'route': 'Локально',
         }
-        self.hover_zone = None
-        self.speed_history = []
+        self.expanded = False
+        self.hover = None
+        self.servers = []
+        self.scroll = 0
         self.phase = 0
         self.bind('<Configure>', lambda e: self.render())
         self.bind('<Button-1>', self._click)
         self.bind('<Motion>', self._motion)
         self.bind('<Leave>', lambda e: self._set_hover(None))
+        self.bind('<MouseWheel>', lambda e: self._scroll(e.delta and (-1 if e.delta > 0 else 1)))
+        self.bind('<Button-4>', lambda e: self._scroll(-1))
+        self.bind('<Button-5>', lambda e: self._scroll(1))
 
     # -- data ------------------------------------------------------------
     def set_state(self, **kwargs):
         self.state.update({k: v for k, v in kwargs.items() if v is not None})
         self.render()
 
+    def set_servers(self, servers):
+        self.servers = list(servers)
+        if self.expanded:
+            self.render()
+
     def push_speed(self, value):
-        self.speed_history = (self.speed_history + [max(0.0, value)])[-24:]
         self.state['speed'] = self._format_speed(value)
-        self.render()
+        if self.state['status'] == 'on':
+            self.render()
 
     @staticmethod
     def _format_speed(value):
@@ -294,119 +394,255 @@ class Island(tk.Canvas):
             return f'{value / 1024:.1f} МБ/с'
         return f'{value:.0f} КБ/с'
 
-    # -- layout ----------------------------------------------------------
-    def _layout(self):
+    # -- geometry --------------------------------------------------------
+    def _height(self):
+        if not self.expanded:
+            return 72
+        rows = min(max(len(self.servers), 1), 6)
+        return int(92 + rows * 44 + 96)
+
+    def _collapsed_rect(self):
         width = self.winfo_width() or 640
-        compact = width < 560
-        return width, compact
+        return (2, 2, width - 2, 70)
 
-    def _zones(self):
-        """Return hit rectangles for the server picker and the action button."""
-        width, compact = self._layout()
-        margin = 6
-        if compact:
-            return (margin, margin, width - margin, 38), (margin, 42, width - margin, 70)
-        return (margin, margin, width * 0.62, 70), (width * 0.62, 12, width - margin, 64)
+    def _row_rects(self):
+        """Hit boxes of the expanded list plus the own-server and close rows."""
+        width = self.winfo_width() or 640
+        left, right = 14, width - 14
+        rows = []
+        top = 92
+        for index in range(min(len(self.servers), 6)):
+            rows.append((left, top + index * 44, right, top + index * 44 + 40))
+        own_top = top + min(len(self.servers), 6) * 44 + 6
+        own = (left, own_top, right, own_top + 46)
+        return rows, own
 
-    def _set_hover(self, zone):
-        if self.hover_zone != zone:
-            self.hover_zone = zone
+    def _visible_slice(self):
+        start = max(0, min(self.scroll, len(self.servers) - 1 if self.servers else 0))
+        return start, self.servers[start:start + 6]
+
+    # -- interaction -----------------------------------------------------
+    def _set_hover(self, value):
+        if self.hover != value:
+            self.hover = value
             self.render()
 
     def _motion(self, event):
-        picker, action = self._zones()
-        self._set_hover('picker' if _inside(picker, event.x, event.y) else
-                        ('action' if _inside(action, event.x, event.y) else None))
+        if not self.expanded:
+            self._set_hover('capsule')
+            return
+        rows, own = self._row_rects()
+        for index, rect in enumerate(rows):
+            if _inside(rect, event.x, event.y):
+                self._set_hover(('row', self.scroll + index))
+                return
+        self._set_hover('own' if _inside(own, event.x, event.y) else 'header')
+
+    def _scroll(self, direction):
+        if not self.expanded or not self.servers:
+            return
+        limit = max(0, len(self.servers) - 6)
+        self.scroll = max(0, min(limit, self.scroll + (direction or 0)))
+        self.render()
 
     def _click(self, event):
-        picker, action = self._zones()
-        if _inside(picker, event.x, event.y):
-            self.app.open_server_picker()
-        elif _inside(action, event.x, event.y):
-            self.app.toggle_proxy()
+        if not self.expanded:
+            self.toggle_expanded(True)
+            return
+        if _inside((2, 2, (self.winfo_width() or 640) - 2, 80), event.x, event.y):
+            self.toggle_expanded(False)
+            return
+        rows, own = self._row_rects()
+        for index, rect in enumerate(rows):
+            if _inside(rect, event.x, event.y):
+                position = self.scroll + index
+                if position < len(self.servers):
+                    self.toggle_expanded(False)
+                    self.app.choose_server(self.servers[position])
+                return
+        if _inside(own, event.x, event.y):
+            self.toggle_expanded(False)
+            self.app.add_server_dialog()
+
+    def toggle_expanded(self, value=None):
+        self.expanded = bool(value) if value is not None else not self.expanded
+        self.scroll = 0
+        try:
+            self.configure(height=self._height())
+        except Exception:  # headless test doubles own no Tk options
+            pass
+        self.render()
+        if self.expanded and getattr(self, 'app', None) is not None:
+            self.app.fill_island_servers()
 
     def tick(self):
         self.phase = (self.phase + 1) % 60
-        if self.state['status'] == 'on':
+        if self.state['status'] in ('on', 'connecting'):
             self.render()
 
+    # -- painting --------------------------------------------------------
     def render(self):
         self.delete('all')
-        width, compact = self._layout()
-        height = 76 if not compact else 76
+        width = self.winfo_width() or 640
         state = self.state
         online = state['status'] == 'on'
         busy = state['status'] == 'connecting'
-        # capsule
-        glow = 0.20 + 0.12 * math.sin(self.phase / 60 * 2 * math.pi) if online else 0
-        outline = mix(SURFACE, ACCENT, glow) if online else BORDER
-        rounded_rect(self, 2, 2, width - 2, height - 2, radius=36,
-                     fill=SURFACE, outline=outline, width=2)
-        # status dot
-        dot_color = OK if online else (ACCENT2 if busy else DIM)
-        self.create_oval(20, height / 2 - 5, 30, height / 2 + 5, fill=dot_color, outline='')
+        if self.expanded:
+            self._paint_sheet(width)
+            return
+        glow = 0.18 + 0.10 * math.sin(self.phase / 60 * 2 * math.pi) if online else 0
+        outline = mix(SURFACE, ACCENT, glow) if online else (ACCENT2 if self.hover else BORDER)
+        rounded_rect(self, 2, 2, width - 2, 70, radius=34, fill=SURFACE, outline=outline, width=2)
+        dot = OK if online else (ACCENT2 if busy else DIM)
+        self.create_oval(22, 30, 34, 42, fill=dot, outline='')
         if online:
-            ring = 7 + 3 * (1 + math.sin(self.phase / 60 * 2 * math.pi))
-            self.create_oval(25 - ring, height / 2 - ring, 25 + ring, height / 2 + ring,
+            ring = 5 + 3 * (1 + math.sin(self.phase / 60 * 2 * math.pi))
+            self.create_oval(28 - ring, 36 - ring, 28 + ring, 36 + ring,
                              outline=mix(SURFACE, OK, .35), width=1)
-        if compact:
-            self._render_compact(width, state, online, busy)
+        caption = state['server'] if state['server'] not in ('', '—') else 'Сервер не выбран'
+        self.create_text(48, 26, text=caption, anchor='w', fill=TEXT, font=font(12, 'bold'))
+        detail = f"Время {state['uptime']}   ·   {state['speed']}" if online else 'Нажмите, чтобы выбрать сервер'
+        self.create_text(48, 46, text=detail, anchor='w',
+                         fill=ACCENT2 if online else MUTED, font=font(8))
+        # chevron: down when closed, up when open
+        cx = width - 30
+        if self.expanded:
+            self.create_line(cx - 6, 39, cx, 32, cx + 6, 39, fill=ACCENT2, width=2,
+                             capstyle='round', joinstyle='round')
         else:
-            self._render_wide(width, height, state, online, busy)
+            self.create_line(cx - 6, 31, cx, 38, cx + 6, 31, fill=MUTED, width=2,
+                             capstyle='round', joinstyle='round')
 
-    def _render_compact(self, width, state, online, busy):
-        caption = state['country'] if state['country'] not in ('', '—') else state['server']
-        self.create_text(46, 21, text=caption, anchor='w', fill=TEXT, font=font(12, 'bold'))
-        detail = f"{state['uptime']}  ·  {state['speed']}" if online else state['route']
-        self.create_text(width - 20, 21, text=detail, anchor='e', fill=MUTED, font=font(9))
-        picker, action = self._zones()
-        fill = ACCENT if self.hover_zone == 'action' else SURFACE_ALT
-        rounded_rect(self, picker[0], 40, width - picker[0], 70, radius=15,
-                     fill=fill, outline='')
-        self.create_text(width / 2, 55, text=self._action_text(online, busy),
-                         fill='#170029' if self.hover_zone == 'action' else ACCENT2,
-                         font=font(10, 'bold'))
-
-    def _render_wide(self, width, height, state, online, busy):
-        picker, action = self._zones()
-        caption = state['country'] if state['country'] not in ('', '—') else 'Сервер не выбран'
-        if state['city']:
-            caption = f"{state['city']}, {state['country']}"
-        self.create_text(46, height / 2 - 12, text=caption, anchor='w', fill=TEXT,
-                         font=font(14, 'bold'))
-        hint = 'Нажмите, чтобы выбрать сервер' if not online else state['server']
-        self.create_text(46, height / 2 + 12, text=hint, anchor='w', fill=MUTED, font=font(9))
-        # live numbers
-        metrics_x = max(width * 0.50, 320)
-        labels = [('ВРЕМЯ', state['uptime'] if online else '—'),
-                  ('СКОРОСТЬ', state['speed'] if online else '—'),
-                  ('МАРШРУТ', 'Через сервер' if online else state['route'])]
-        step = (action[0] - metrics_x - 24) / len(labels)
-        for index, (title, value) in enumerate(labels):
-            x = metrics_x + index * step
-            if x < 0:
-                continue
-            self.create_text(x, height / 2 - 12, text=title, anchor='w', fill=DIM, font=font(7, 'bold'))
-            self.create_text(x, height / 2 + 8, text=value, anchor='w',
-                             fill=ACCENT2 if index == 1 else TEXT, font=font(11, 'bold'))
-        # action pill
-        fill = ACCENT if self.hover_zone == 'action' else SURFACE_ALT
-        rounded_rect(self, action[0], action[1], action[2], action[3], radius=26,
-                     fill=fill, outline='')
-        self.create_text((action[0] + action[2]) / 2, (action[1] + action[3]) / 2,
-                         text=self._action_text(online, busy),
-                         fill='#170029' if self.hover_zone == 'action' else ACCENT2,
-                         font=font(11, 'bold'))
-
-    @staticmethod
-    def _action_text(online, busy):
-        if busy:
-            return 'Подключение…'
-        return 'Отключить' if online else 'Подключиться'
+    def _paint_sheet(self, width):
+        height = self._height()
+        rounded_rect(self, 2, 2, width - 2, height - 2, radius=30, fill=SURFACE,
+                     outline=BORDER, width=2)
+        state = self.state
+        online = state['status'] == 'on'
+        self.create_text(22, 30, text='Выбор сервера', anchor='w', fill=TEXT, font=font(12, 'bold'))
+        self.create_text(width - 26, 30, text='свернуть ⌃', anchor='e', fill=MUTED, font=font(8))
+        detail = (f"Сейчас: {state['server']}  ·  {state['uptime']}  ·  {state['speed']}"
+                  if online else 'Выберите страну из нашего списка')
+        self.create_text(22, 52, text=detail, anchor='w', fill=ACCENT2 if online else MUTED,
+                         font=font(8))
+        self.create_line(14, 70, width - 14, 70, fill=BORDER_SOFT)
+        if not self.servers:
+            self.create_text(width / 2, 128, text='Список пока пуст — обновите каталог в Настройках.',
+                             fill=MUTED, font=font(9))
+        start, visible = self._visible_slice()
+        active = state.get('key')
+        for index, server in enumerate(visible):
+            top = 92 + index * 44
+            hovered = self.hover == ('row', start + index)
+            selected = server.key == active
+            fill = LIFT if selected else (SURFACE_ALT if hovered else SURFACE)
+            rounded_rect(self, 14, top, width - 14, top + 40, radius=16, fill=fill,
+                         outline=ACCENT if selected else '')
+            self.create_text(28, top + 20, text=(server.country or '••')[:2], anchor='w',
+                             fill=ACCENT2 if selected else MUTED, font=font(9, 'bold'))
+            self.create_text(60, top + 20, text=server.label(), anchor='w',
+                             fill=TEXT if (hovered or selected) else TEXT, font=font(10))
+            if selected:
+                self.create_text(width - 28, top + 20, text='●', anchor='e', fill=OK, font=font(9))
+        _rows, own = self._row_rects()
+        fill = ACCENT if self.hover == 'own' else SURFACE_ALT
+        rounded_rect(self, own[0], own[1], own[2], own[3], radius=18, fill=fill,
+                     outline='' if self.hover == 'own' else BORDER)
+        self.create_text((own[0] + own[2]) / 2, (own[1] + own[3]) / 2,
+                         text='+   Выбрать свой сервер',
+                         fill='#170029' if self.hover == 'own' else ACCENT2, font=font(10, 'bold'))
+        if len(self.servers) > 6:
+            self.create_text(width - 22, height - 14, text='колесо — прокрутка',
+                             anchor='e', fill=DIM, font=font(7))
 
 
 def _inside(rect, x, y):
     return rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]
+
+
+class Drawer(tk.Canvas):
+    """Left panel that slides in from the small arrow at the top-left corner.
+
+    The panel is placed over the window content, so opening it never reflows the
+    page. Items are drawn on the canvas; the arrow sits outside the panel and is
+    handled by the app, which keeps the panel free of any header chrome.
+    """
+
+    WIDTH = 244
+    ROW = 52
+
+    def __init__(self, parent, items, command=None, **kwargs):
+        super().__init__(parent, width=self.WIDTH, bg=parent['bg'], highlightthickness=0,
+                         bd=0, cursor='hand2', **kwargs)
+        self.items = list(items)      # [(key, label, glyph)]
+        self.command = command
+        self.active = self.items[0][0] if self.items else ''
+        self.hover = None
+        self.offset = -self.WIDTH     # fully hidden
+        self.bind('<Button-1>', self._click)
+        self.bind('<Motion>', self._motion)
+        self.bind('<Leave>', lambda e: self._hover(None))
+
+    # -- geometry --------------------------------------------------------
+    def _row_rect(self, index):
+        top = 96 + index * self.ROW
+        return 12, top, self.WIDTH - 6, top + self.ROW - 8
+
+    # -- interaction -----------------------------------------------------
+    def _hover(self, value):
+        if self.hover != value:
+            self.hover = value
+            self.render()
+
+    def _motion(self, event):
+        for index in range(len(self.items)):
+            if _inside(self._row_rect(index), event.x, event.y):
+                self._hover(index)
+                return
+        self._hover(None)
+
+    def _click(self, event):
+        index = self.hover
+        if index is None:
+            for candidate in range(len(self.items)):
+                if _inside(self._row_rect(candidate), event.x, event.y):
+                    index = candidate
+                    break
+        if index is None:
+            return
+        key = self.items[index][0]
+        self.active = key
+        self.render()
+        if callable(self.command):
+            self.command(key)
+
+    def set_active(self, key):
+        if self.active != key:
+            self.active = key
+            self.render()
+
+    # -- painting --------------------------------------------------------
+    def render(self):
+        self.delete('all')
+        height = self.winfo_height() or 700
+        width = self.WIDTH
+        # plate: rounded on the right edge only
+        rounded_rect(self, -30, 0, width, height, radius=30, fill=SURFACE, outline=BORDER)
+        self.create_line(1, 0, 1, height, fill=SURFACE, width=30)
+        self.create_text(24, 30, text='МЕНЮ', anchor='w', fill=DIM, font=font(8, 'bold'))
+        for index, (key, label, glyph) in enumerate(self.items):
+            rect = self._row_rect(index)
+            selected = key == self.active
+            if selected or self.hover == index:
+                rounded_rect(self, *rect, radius=16,
+                             fill=LIFT if selected else SURFACE_ALT, outline='')
+            ink = ACCENT2 if selected else (TEXT if self.hover == index else MUTED)
+            self.create_text(30, (rect[1] + rect[3]) / 2, text=glyph, anchor='w',
+                             fill=ACCENT if selected else ink, font=font(11, 'bold'))
+            self.create_text(58, (rect[1] + rect[3]) / 2, text=label, anchor='w',
+                             fill=ink, font=font(11, 'bold' if selected else 'normal'))
+        self.create_text(24, height - 26, text='Tw1gss · Тестовая сборка', anchor='w',
+                         fill=DIM, font=font(8))
 
 
 class Card(tk.Frame):

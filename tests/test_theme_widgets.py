@@ -92,50 +92,78 @@ class FakeCanvas:
         return [item[2]['text'] for item in self.items if item[0] == 'text']
 
 
-def draw_island(width=640):
+def draw_island(width=640, servers=()):
     canvas = FakeCanvas(width)
     island = Island.__new__(Island)
     island.winfo_width = lambda: width
+    island.winfo_height = lambda: 700
     island.delete = canvas.delete
     for name in ('create_polygon', 'create_oval', 'create_arc', 'create_line',
                  'create_rectangle', 'create_text'):
         setattr(island, name, getattr(canvas, name))
-    island.state = {'status': 'off', 'country': '—', 'city': '', 'server': 'Выбрать сервер',
-                    'uptime': '—', 'speed': '0', 'route': 'Локально'}
-    island.hover_zone = None
+    island.state = {'status': 'off', 'country': '—', 'city': '', 'server': 'Сервер не выбран',
+                    'key': '', 'uptime': '—', 'speed': '0 КБ/с', 'route': 'Локально'}
+    island.hover = None
+    island.expanded = False
     island.phase = 0
-    island.speed_history = []
+    island.scroll = 0
+    island.servers = list(servers)
     return island, canvas
 
 
+class FakeServer:
+    def __init__(self, country, city):
+        self.country = country
+        self.city = city
+        self.key = f'{city}.example:1080'
+
+    def label(self):
+        return f'{self.city} · {self.country}'
+
+
 class IslandTests(unittest.TestCase):
-    def test_offline_island_offers_a_server_picker_and_connect(self):
+    def test_collapsed_island_shows_the_server_and_a_chevron(self):
         island, canvas = draw_island(640)
         island.render()
         texts = canvas.texts()
         self.assertIn('Сервер не выбран', texts)
-        self.assertIn('Подключиться', texts)
-        # capsule + action pill are rounded polygons, never square frames
+        self.assertIn('Нажмите, чтобы выбрать сервер', texts)
+        # the only control is the capsule itself: no Connect/Disconnect pill inside
+        self.assertNotIn('Подключиться', texts)
+        self.assertNotIn('Отключить', texts)
         self.assertTrue(any(item[0] == 'polygon' for item in canvas.items))
 
-    def test_compact_island_stacks_and_keeps_both_actions(self):
-        island, canvas = draw_island(380)
+    def test_clicking_the_capsule_expands_the_dropdown(self):
+        island, canvas = draw_island(640, [FakeServer('DE', 'Berlin'), FakeServer('NL', 'Meppel')])
         island.render()
+        island._click(type('E', (), {'x': 100, 'y': 30})())
+        self.assertTrue(island.expanded)
         texts = canvas.texts()
-        self.assertIn('Подключиться', texts)
-        picker, action = island._zones()
-        self.assertLess(picker[3], action[1])  # stacked, not side by side
+        self.assertIn('Выбор сервера', texts)
+        self.assertIn('Berlin · DE', texts)
+        self.assertIn('Meppel · NL', texts)
+        # own server row is always last, below our list
+        self.assertTrue(any('свой сервер' in text.lower() for text in texts))
 
-    def test_online_island_shows_country_uptime_and_speed(self):
+    def test_expanded_rows_map_to_servers_and_own_row(self):
+        servers = [FakeServer('DE', 'Berlin'), FakeServer('NL', 'Meppel')]
+        island, _canvas = draw_island(640, servers)
+        island.expanded = True
+        rows, own = island._row_rects()
+        self.assertEqual(len(rows), 2)
+        self.assertGreater(own[1], rows[-1][3])
+        island.scroll = 0
+        self.assertEqual(island._visible_slice()[1], servers)
+
+    def test_online_island_shows_uptime_and_speed_without_a_disconnect_button(self):
         island, canvas = draw_island(900)
         island.state.update({'status': 'on', 'country': 'DE', 'city': 'Frankfurt',
-                             'uptime': '00:12:34', 'speed': '512 КБ/с', 'server': 'DE-1'})
+                             'uptime': '00:12:34', 'speed': '512 КБ/с', 'server': 'Berlin · DE'})
         island.render()
         texts = canvas.texts()
-        self.assertIn('Frankfurt, DE', texts)
-        self.assertIn('00:12:34', texts)
-        self.assertIn('512 КБ/с', texts)
-        self.assertIn('Отключить', texts)
+        self.assertIn('Berlin · DE', texts)
+        self.assertTrue(any('00:12:34' in text and '512 КБ/с' in text for text in texts))
+        self.assertNotIn('Отключить', texts)
 
     def test_speed_formatting(self):
         self.assertEqual(Island._format_speed(0), '0 КБ/с')

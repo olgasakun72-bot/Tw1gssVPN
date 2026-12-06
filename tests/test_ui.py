@@ -116,11 +116,17 @@ class WindowTests(unittest.TestCase):
                 app.update()
                 self.assertEqual(app.island.state['country'], 'DE')
                 self.assertEqual(app.island.state['city'], 'Frankfurt')
-                # clicking the island picker area opens the server page
+                # clicking the capsule expands the dropdown instead of leaving the page
                 app.show_page('home')
                 app.update()
                 app.island._click(type('E', (), {'x': 30, 'y': 20, 'widget': app.island})())
-                self.assertEqual(app.page_key, 'servers')
+                self.assertTrue(app.island.expanded)
+                self.assertEqual(app.page_key, 'home')
+                # picking a row from the sheet selects that server
+                app.island.app.choose_server(app.server_list[0])
+                app.update()
+                self.assertEqual(app.server_choice.get(), app.server_list[0].key)
+                self.assertEqual(app.page_key, 'home')  # picking never navigates away
             finally:
                 app.close()
 

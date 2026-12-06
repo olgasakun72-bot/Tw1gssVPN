@@ -118,5 +118,19 @@
   "Запустите подключение": "Start the connection",
   "Откройте настройки браузера": "Open browser settings",
   "Укажите SOCKS5": "Enter SOCKS5",
-  "Проверьте сайт": "Check a website"
+  "Проверьте сайт": "Check a website",
+  "Главная": "Home",
+  "Сайт": "Website",
+  "Выбор сервера": "Choose a server",
+  "свернуть ⌃": "collapse ⌃",
+  "Выберите страну из нашего списка": "Pick a country from our list",
+  "+   Выбрать свой сервер": "+   Add my own server",
+  "Выбрать свой сервер": "Add my own server",
+  "Наши серверы": "Our servers",
+  "Выбран": "Selected",
+  "проверьте ключ apikey и политику RLS": "check the apikey and the RLS policy",
+  "Подключение…": "Connecting…",
+  "Нажмите круглую кнопку, чтобы подключиться.": "Press the round button to connect.",
+  "Выберите сервер в капсуле сверху и нажмите кнопку.": "Pick a server in the capsule above, then press the button.",
+  "Список стран приходит из Supabase.": "The country list comes from Supabase."
 }

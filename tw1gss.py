@@ -13,6 +13,7 @@ code renders sharply from a 360 px phone window to an ultrawide monitor, with
 no blurred or upscaled bitmaps.
 """
 import http.client
+import webbrowser
 import queue
 import sys
 import threading
@@ -31,12 +32,12 @@ from proxy_check import check_https
 from settings import DEFAULT_CATALOG, DEFAULTS, load_settings, parse_port, save_settings
 from theme import (ACCENT, ACCENT2, ACCENT_DEEP, BG, BORDER, BORDER_SOFT, DANGER, DIM,
                    LIFT, MUTED, OK, StyleBook, SURFACE, SURFACE_ALT, TEXT, breakpoint_for, font,
-                   mix, pick_font, shade)
+                   mix, pick_font, rounded_rect, shade)
 import privacy_text
 from twigs_panel import TwigsPanel
 from ui_helpers import brave_command, check_error_message, start_error_message
-from widgets import (Card, Island, ListRow, Page, Pill, Ring, RoundButton, Segmented, Sparkline,
-                     Switch, Toast)
+from widgets import (Card, Drawer, Island, ListRow, Page, Pill, PowerButton, Ring, RoundButton,
+                     Segmented, Sparkline, Switch, Toast)
 from whitelist import RELAY, RuleError, WhitelistPolicy
 
 from engine import HOST, PROFILES, ProxyServer
@@ -48,8 +49,9 @@ PROFILE_DESCRIPTIONS = {
     'TCP + TLS': 'Оба способа сразу. Результат зависит от сайта и сети.',
 }
 SIMPLE_PROFILES = [('Авто', 'TCP + TLS'), ('Прокси', 'Без обхода')]
-NAV = [('home', '●   Подключение'), ('servers', '◈   Серверы'), ('settings', '⚙   Настройки'),
-       ('help', '?   Помощь')]
+# Drawer entries. «Сайт» opens the project page, the rest switch pages.
+DRAWER = [('home', 'Главная', '●'), ('settings', 'Настройки', '⚙'), ('servers', 'Серверы', '◈'),
+          ('site', 'Сайт', '↗')]
 
 
 class DisplayVar(tk.StringVar):
@@ -196,43 +198,68 @@ class App(PetMixin, tk.Tk):
     def build_shell(self):
         self.shell = tk.Frame(self, bg=BG)
         self.shell.pack(fill='both', expand=True)
-        self.top = tk.Frame(self.shell, bg=BG)
-        self.top.pack(fill='x', padx=18, pady=(14, 4))
-        self.brand = tk.Canvas(self.top, width=190, height=58, bg=BG, highlightthickness=0, bd=0)
-        self.brand.pack(side='left')
-        self.island_holder = tk.Frame(self.top, bg=BG)
-        self.island_holder.pack(side='left', fill='x', expand=True, padx=10)
-        self.island = Island(self.island_holder, self)
-        self.island.pack(fill='x')
-        self.utility = tk.Frame(self.top, bg=BG, width=190)
-        self.utility.pack(side='right', fill='y')
+        # the arrow lives in its own slim row so it never covers the island
+        self.topbar = tk.Frame(self.shell, bg=BG)
+        self.topbar.pack(fill='x', padx=10, pady=(10, 0))
+        self.menu_button = tk.Canvas(self.topbar, width=44, height=40, bg=BG,
+                                     highlightthickness=0, bd=0, cursor='hand2')
+        self.menu_button.pack(side='left')
+        self.menu_button.bind('<Button-1>', lambda e: self.toggle_drawer())
+        self.menu_button.bind('<Enter>', lambda e: self.paint_menu(True))
+        self.menu_button.bind('<Leave>', lambda e: self.paint_menu(False))
+        self.drawer = Drawer(self, DRAWER, command=self.on_drawer)
+        self.drawer_open = False
         self.status_label = None  # the old sidebar label no longer exists
         self.toast = Toast(self.shell, '')
         self.content = tk.Frame(self.shell, bg=BG)
-        self.content.pack(fill='both', expand=True, padx=18, pady=(6, 10))
-        self.nav = tk.Frame(self.shell, bg=BG)
-        self.nav.pack(fill='x', padx=18, pady=(0, 12))
-        for key, label in NAV:
-            button = tk.Canvas(self.nav, height=46, bg=BG, highlightthickness=0, bd=0, cursor='hand2')
-            button.label = label
-            button.key = key
-            button.bind('<Button-1>', lambda e, k=key: self.show_page(k))
-            button.bind('<Configure>', lambda e, b=button: self.paint_nav(b))
-            self.nav_buttons[key] = button
-        self.paint_brand()
+        self.content.pack(fill='both', expand=True, padx=10, pady=(4, 0))
         self.bind('<Configure>', self.on_resize, add='+')
+        self.paint_menu(False)
         self.apply_layout(self.winfo_width() or 1040)
 
-    def paint_brand(self):
-        self.brand.delete('all')
-        self.brand.create_oval(2, 10, 40, 48, fill=mix(BG, ACCENT_DEEP, .55), outline=BORDER_SOFT)
-        self.brand.create_text(21, 29, text='T', fill=ACCENT2, font=font(15, 'bold'))
-        self.brand.create_text(50, 20, text='TW1GSS', anchor='w', fill=TEXT, font=font(14, 'bold'))
-        self.brand.create_text(50, 39, text='VPN · DPI', anchor='w', fill=MUTED, font=font(8, 'bold'))
+    def paint_menu(self, hover=False):
+        canvas = self.menu_button
+        canvas.delete('all')
+        width = canvas.winfo_width() or 44
+        mid = width / 2
+        rounded_rect(canvas, 2, 2, width - 2, 38, radius=19,
+                     fill=SURFACE_ALT if hover else SURFACE, outline=BORDER)
+        colour = ACCENT if self.drawer_open or hover else ACCENT2
+        if self.drawer_open:   # «<» points back into the panel
+            canvas.create_line(mid + 4, 14, mid - 4, 20, mid + 4, 26,
+                               fill=colour, width=2, capstyle='round', joinstyle='round')
+        else:                  # «>» invites to open the panel
+            canvas.create_line(mid - 4, 14, mid + 4, 20, mid - 4, 26,
+                               fill=colour, width=2, capstyle='round', joinstyle='round')
 
-    def on_resize(self, event):
-        if event.widget is self and event.width >= 200:
-            self.apply_layout(event.width)
+    def toggle_drawer(self, value=None):
+        self.drawer_open = (not self.drawer_open) if value is None else bool(value)
+        self.paint_menu(False)
+        if self.drawer_open:
+            height = max(360, self.winfo_height() - 24)
+            self.drawer.configure(height=height)
+            self.drawer.place(x=0, y=12, height=height)
+            self.drawer.lift()
+            self.drawer.set_active(self.page_key)
+            self.drawer.render()
+        else:
+            self.drawer.place_forget()
+
+    def on_drawer(self, key):
+        self.toggle_drawer(False)
+        if key == 'site':
+            self.open_site()
+            return
+        self.show_page(key)
+
+    def open_site(self):
+        url = 'https://github.com/olgasakun72-bot/Tw1gssVPN'
+        try:
+            webbrowser.open(url)
+            self.toast_tone('Открываем сайт проекта в браузере.', 'info')
+        except Exception:
+            self.copy_text(url)
+            self.toast_tone('Ссылка скопирована: ' + url, 'info')
 
     def apply_layout(self, width, force=False):
         if width < 200:
@@ -242,54 +269,21 @@ class App(PetMixin, tk.Tk):
             return
         self.layout_mode = mode
         self._laid_out = True
-        compact = mode == 'compact'
-        # top bar
-        for widget in (self.island_holder,):
-            widget.pack_configure(padx=4 if compact else 10)
-        self.brand.pack_configure(side='top' if compact else 'left')
-        self.brand.configure(width=190, height=34 if compact else 58)
-        self.brand.delete('all')
-        if compact:
-            self.brand.create_text(2, 18, text='TW1GSS', anchor='w', fill=TEXT, font=font(13, 'bold'))
-            self.utility.pack_forget()
-        else:
-            self.paint_brand()
-            self.utility.pack(side='right', fill='y')
-            self.paint_utility()
-        self.island_holder.pack_configure(side='top' if compact else 'left',
-                                          fill='x', expand=True, pady=(6, 0) if compact else 0)
-        # navigation: bottom bar on phones, rail under the header otherwise
-        self.nav.pack_configure(pady=(0, 12) if compact else (0, 14))
-        for key, button in self.nav_buttons.items():
-            button.pack_forget()
-        for key, button in self.nav_buttons.items():
-            button.pack(side='left', fill='x', expand=True, padx=3)
-        self.render_nav()
         self.show_page(self.page_key, force=True)
 
+    def on_resize(self, event):
+        if event.widget is self and event.width >= 200:
+            self.apply_layout(event.width)
+            if self.drawer_open:
+                self.toggle_drawer(True)
+
     def paint_utility(self):
-        for child in self.utility.winfo_children():
-            child.destroy()
-        chip = Pill(self.utility, text=('Наблюдение' if self.twigs['observe'] else 'Приватно'),
-                    ink=ACCENT2 if self.twigs['observe'] else MUTED)
-        chip.pack(anchor='e', pady=(4, 4))
-        Pill(self.utility, text=f'v{updater.current_version()}', ink=MUTED, fill=SURFACE).pack(anchor='e')
-
-    def render_nav(self):
-        for button in self.nav_buttons.values():
-            self.paint_nav(button)
-
-    def paint_nav(self, button):
-        canvas = button
-        canvas.delete('all')
-        width = canvas.winfo_width() or 180
-        active = canvas.key == self.page_key
-        height = 46
-        if active:
-            canvas.create_rectangle(0, height - 3, width, height, fill=ACCENT, outline='')
-        fill = ACCENT2 if active else MUTED
-        canvas.create_text(width / 2, height / 2 - 2, text=canvas.label, fill=fill,
-                           font=font(10, 'bold' if active else 'normal'))
+        """Kept for the pet panel: redraws the compact status chip in the drawer footer."""
+        if getattr(self, 'drawer', None) is not None:
+            try:
+                self.drawer.render()
+            except tk.TclError:
+                pass
 
     def show_page(self, key, force=False):
         if key not in ('home', 'servers', 'settings', 'help'):
@@ -300,17 +294,61 @@ class App(PetMixin, tk.Tk):
             if self.current_page is not None:
                 self.current_page.destroy()
                 self.current_page = None
-            page = Page(self.content, BG)
-            page.pack(fill='both', expand=True)
-            pad = 0 if self.layout_mode == 'compact' else 6
-            page.body.configure(padx=pad)
-            builders = {'home': self.build_home, 'servers': self.build_servers,
-                        'settings': self.build_settings, 'help': self.build_help}
-            builders[key](page.body)
-            self.current_page = page
-            if self.twigs['motion']:
-                self.animate_page(page, self.page_generation)
-        self.render_nav()
+            self.build_page(key, self.page_generation)
+        self.drawer.set_active(key)
+        self.island_clear()
+
+    def build_page(self, key, generation=None):
+        """(Re)build one page; the island lives on top of the page content."""
+        generation = self.page_generation if generation is None else generation
+        if self.current_page is not None:
+            self.current_page.destroy()
+            self.current_page = None
+        page = Page(self.content, BG)
+        page.pack(fill='both', expand=True)
+        pad = 0 if self.layout_mode == 'compact' else 6
+        page.body.configure(padx=pad)
+        # island first: it always sits at the top centre of the current page
+        self.island_holder = tk.Frame(page.body, bg=BG)
+        self.island_holder.pack(fill='x', pady=(2, 12))
+        self.island = Island(self.island_holder, self)
+        self.island.pack(fill='x')
+        self.island.set_state(**self.island_state())
+        self.island.set_servers(self.server_list)
+        builders = {'home': self.build_home, 'servers': self.build_servers,
+                    'settings': self.build_settings, 'help': self.build_help}
+        builders[key](page.body)
+        self.current_page = page
+        if self.twigs['motion']:
+            self.animate_page(page, generation)
+
+    def island_state(self):
+        """Current island snapshot, shared by every page."""
+        online = self.ready
+        busy = self.pending_proxy is not None
+        server = self.selected_server(self.server_choice)
+        status = 'on' if online else ('connecting' if busy else 'off')
+        return {'status': status,
+                'country': (server.country if server else '—') or '—',
+                'city': server.city if server else '',
+                'server': server.label() if server else 'Сервер не выбран',
+                'key': server.key if server else '',
+                'uptime': self.uptime_text() if online else '—',
+                'speed': Island._format_speed(self.speed_value) if online else '0 КБ/с',
+                'route': 'Через сервер' if (online and server) else 'Локально'}
+
+    def island_clear(self):
+        """Close the expanded island sheet (used on page switches)."""
+        if getattr(self, 'island', None) is not None:
+            try:
+                if self.island.expanded:
+                    self.island.toggle_expanded(False)
+            except tk.TclError:
+                pass
+
+    def fill_island_servers(self):
+        if getattr(self, 'island', None) is not None:
+            self.island.set_servers(self.server_list)
 
     def heading(self, parent, title, subtitle=''):
         holder = tk.Frame(parent, bg=BG)
@@ -340,123 +378,79 @@ class App(PetMixin, tk.Tk):
 
     # ----------------------------------------------------------------- home
     def build_home(self, parent):
-        self.heading(parent, 'Подключение', self.status_hint.get())
-        card = Card(parent)
-        card.pack(fill='x', pady=(0, 12))
-        body = card.body
-        top = tk.Frame(body, bg=SURFACE)
-        top.pack(fill='x')
-        self.ring = Ring(top, 96, bg=SURFACE)
-        self.ring.pack(side='left')
-        side = tk.Frame(top, bg=SURFACE)
-        side.pack(side='left', fill='x', expand=True, padx=(14, 0))
-        self.state_label = tk.Label(side, textvariable=self.status, bg=SURFACE, fg=TEXT,
-                                    font=font(18, 'bold'), anchor='w')
-        self.state_label.pack(anchor='w')
-        self.route_label = tk.Label(side, textvariable=self.profile_display, bg=SURFACE, fg=MUTED,
-                                    font=font(10), anchor='w', justify='left',
-                                    wraplength=max(220, self.winfo_width() - 320))
-        self.route_label.pack(anchor='w', pady=(2, 8))
-        metrics = tk.Frame(side, bg=SURFACE)
-        metrics.pack(fill='x')
-        self.metric_pills = {}
-        for key, title in (('address', 'АДРЕС'), ('uptime', 'ВРЕМЯ'), ('speed', 'СКОРОСТЬ')):
-            holder = tk.Frame(metrics, bg=SURFACE)
-            holder.pack(side='left', padx=(0, 14))
-            tk.Label(holder, text=title, bg=SURFACE, fg=DIM, font=font(7, 'bold')).pack(anchor='w')
-            lbl = tk.Label(holder, text='—', bg=SURFACE, fg=ACCENT2, font=font(10, 'bold'))
-            lbl.pack(anchor='w')
-            self.metric_pills[key] = lbl
-        controls = tk.Frame(body, bg=SURFACE)
-        controls.pack(fill='x', pady=(14, 0))
-        self.connect_button = RoundButton(controls, 'Подключиться', self.toggle_proxy, height=48)
-        self.connect_button.pack(side='left')
-        RoundButton(controls, 'Проверить сайт', self.check, kind='ghost', height=48).pack(side='left', padx=8)
-        hint = tk.Label(body, text='Как подключить браузер по DPI →', bg=SURFACE, fg=ACCENT2,
-                        font=font(9, 'bold'), cursor='hand2', anchor='w')
-        hint.pack(anchor='w', pady=(12, 0))
+        holder = tk.Frame(parent, bg=BG)
+        holder.pack(fill='both', expand=True)
+        column = tk.Frame(holder, bg=BG)
+        column.place(relx=0.5, rely=0.04, anchor='n')
+        self.power = PowerButton(column, command=self.toggle_proxy,
+                                 size=176 if self.layout_mode == 'compact' else 216)
+        self.power.pack()
+        self.home_caption = tk.Label(column, textvariable=self.status, bg=BG, fg=MUTED,
+                                     font=font(11), justify='center',
+                                     wraplength=max(240, self.winfo_width() - 120))
+        self.home_caption.pack(pady=(18, 0))
+        self.home_line = tk.Label(column, text='', bg=BG, fg=ACCENT2, font=font(10, 'bold'))
+        self.home_line.pack(pady=(8, 0))
+        hint = tk.Label(column, text='Как подключить браузер по DPI →', bg=BG, fg=ACCENT2,
+                        font=font(9, 'bold'), cursor='hand2')
+        hint.pack(pady=(14, 0))
         hint.bind('<Button-1>', lambda e: self.show_page('help'))
         hint.bind('<Enter>', lambda e: hint.configure(fg=ACCENT))
         hint.bind('<Leave>', lambda e: hint.configure(fg=ACCENT2))
-
-        card = Card(parent)
-        card.pack(fill='x', pady=(0, 12))
-        body = card.body
-        row = tk.Frame(body, bg=SURFACE)
-        row.pack(fill='x')
-        tk.Label(row, text='Скорость через VPN', bg=SURFACE, fg=TEXT, font=font(12, 'bold')).pack(side='left')
-        self.speed_big = tk.Label(row, text='0 КБ/с', bg=SURFACE, fg=ACCENT2, font=font(12, 'bold'))
-        self.speed_big.pack(side='right')
-        self.spark = Sparkline(body, height=54, bg=SURFACE)
-        self.spark.pack(fill='x', pady=(8, 0))
-        self.speed_note = tk.Label(body, text='Измеряется во время подключения.', bg=SURFACE,
-                                   fg=DIM, font=font(8), anchor='w')
-        self.speed_note.pack(anchor='w', pady=(4, 0))
-
-        card = Card(parent)
-        card.pack(fill='x')
-        body = card.body
-        tk.Label(body, text='Проверка сайта', bg=SURFACE, fg=TEXT, font=font(12, 'bold')).pack(anchor='w')
-        tk.Label(body, text='HTTPS-запрос через маршрут проверяет ответ и сертификат.',
-                 bg=SURFACE, fg=MUTED, font=font(9), anchor='w', justify='left',
-                 wraplength=max(240, self.winfo_width() - 120)).pack(anchor='w', pady=(2, 8))
-        url_row = tk.Frame(body, bg=SURFACE)
-        url_row.pack(fill='x')
-        ttk.Entry(url_row, textvariable=self.url).pack(side='left', fill='x', expand=True)
-        RoundButton(url_row, 'Проверить', self.check, height=40).pack(side='left', padx=(8, 0))
-        tk.Label(body, textvariable=self.result, bg=SURFACE, fg=MUTED, font=font(9),
-                 anchor='w', justify='left', wraplength=max(240, self.winfo_width() - 120)).pack(anchor='w', pady=(8, 0))
         self.refresh_home()
 
     def refresh_home(self):
         if self.page_key != 'home' or self.current_page is None:
             return
-        online = self.ready
-        self.status.set('Подключено' if online else ('Подключаемся…' if self.pending_proxy else 'Не подключено'))
+        online, busy = self.ready, self.pending_proxy is not None
         try:
-            self.state_label.config(fg=OK if online else (ACCENT2 if self.pending_proxy else TEXT))
-            self.ring.update_gauge(1.0 if online else (0.45 if self.pending_proxy else 0.0),
-                                   'ON' if online else ('…' if self.pending_proxy else 'OFF'),
-                                   'VPN' if online else 'локально', pulse=online)
-            self.connect_button.configure(text='Отключить' if online else 'Подключиться',
-                                          state='disabled' if self.pending_proxy else 'normal',
-                                          kind='ghost' if online else 'primary')
-            self.metric_pills['address'].config(text=f'127.0.0.1:{self.active_port}' if online else '—')
-            self.metric_pills['uptime'].config(text=self.uptime_text())
-            self.metric_pills['speed'].config(text=self.island._format_speed(self.speed_value) if online else '—')
+            self.power.set_state('on' if online else ('connecting' if busy else 'off'))
+            self.home_caption.config(fg=OK if online else (ACCENT2 if busy else MUTED),
+                                     text=(self.status_hint.get() if online else
+                                           ('Подключаемся — проверяем сервер.' if busy else
+                                            'Выберите сервер в капсуле сверху и нажмите кнопку.')))
+            if online:
+                self.home_line.config(text=f"{self.address.get()}   ·   {self.uptime_text()}"
+                                            f"   ·   {Island._format_speed(self.speed_value)}")
+            else:
+                server = self.selected_server(self.server_choice)
+                self.home_line.config(text=f'Сервер: {server.label()}' if server else 'Сервер не выбран')
         except (tk.TclError, AttributeError):
             pass
 
     # -------------------------------------------------------------- servers
     def build_servers(self, parent):
-        self.heading(parent, 'Серверы', 'Один сервер для VPN, второй — необязательный промежуточный.')
+        # The catalogue itself is reachable from the island on every page; this
+        # page is the full-screen list for long browsing and for own servers.
+        self.heading(parent, 'Серверы', 'Наш список стран. Свой VPS добавляется кнопкой ниже.')
         card = Card(parent)
         card.pack(fill='x', pady=(0, 12))
         body = card.body
         current = self.selected_server(self.server_choice)
-        tk.Label(body, text='Активный сервер', bg=SURFACE, fg=MUTED, font=font(9)).pack(anchor='w')
-        title = current.label() if current else 'Сервер не выбран'
-        sub = f'{current.host}:{current.port}' if current else 'Пока не выбран — VPN подключится напрямую.'
-        tk.Label(body, text=title, bg=SURFACE, fg=TEXT, font=font(15, 'bold')).pack(anchor='w', pady=(2, 0))
-        tk.Label(body, text=sub, bg=SURFACE, fg=MUTED, font=font(9)).pack(anchor='w')
-        if current:
-            RowHolder = tk.Frame(body, bg=SURFACE)
-            RowHolder.pack(fill='x', pady=(10, 0))
-            RoundButton(RowHolder, 'Использовать как промежуточный', lambda: self.set_chain(current), kind='ghost',
-                        height=38).pack(side='left')
-            RoundButton(RowHolder, 'Проверить сервер', self.test_server, kind='ghost', height=38).pack(side='left', padx=8)
+        head = tk.Frame(body, bg=SURFACE)
+        head.pack(fill='x')
+        tk.Label(head, text='Выбран', bg=SURFACE, fg=DIM, font=font(8, 'bold')).pack(anchor='w')
+        tk.Label(head, text=current.label() if current else 'Сервер не выбран', bg=SURFACE,
+                 fg=TEXT, font=font(13, 'bold')).pack(anchor='w')
+        tk.Label(head, text=f'{current.host}:{current.port}' if current else 'Каталог загрузится сам при запуске.',
+                 bg=SURFACE, fg=MUTED, font=font(8)).pack(anchor='w', pady=(2, 0))
         buttons = tk.Frame(body, bg=SURFACE)
         buttons.pack(fill='x', pady=(12, 0))
-        RoundButton(buttons, 'Добавить сервер', self.add_server_dialog, height=40).pack(side='left')
-        RoundButton(buttons, 'Обновить каталог', self.refresh_catalog, kind='ghost', height=40).pack(side='left', padx=8)
+        RoundButton(buttons, 'Выбрать свой сервер', self.add_server_dialog, height=40).pack(side='left')
+        RoundButton(buttons, 'Обновить каталог', self.refresh_catalog, kind='ghost',
+                    height=40).pack(side='left', padx=8)
+        if current:
+            RoundButton(buttons, 'Проверить', self.test_server, kind='ghost',
+                        height=40).pack(side='left')
 
         card = Card(parent)
         card.pack(fill='x', pady=(0, 12))
         body = card.body
         head = tk.Frame(body, bg=SURFACE)
         head.pack(fill='x')
-        tk.Label(head, text='Каталог', bg=SURFACE, fg=TEXT, font=font(12, 'bold')).pack(side='left')
-        tk.Label(head, textvariable=self.catalog_status, bg=SURFACE, fg=MUTED, font=font(8)).pack(side='right')
+        tk.Label(head, text='Наши серверы', bg=SURFACE, fg=TEXT, font=font(12, 'bold')).pack(side='left')
+        tk.Label(head, textvariable=self.catalog_status, bg=SURFACE, fg=MUTED,
+                 font=font(8)).pack(side='right')
         search = tk.Frame(body, bg=SURFACE)
         search.pack(fill='x', pady=(8, 8))
         ttk.Entry(search, textvariable=self.search_text).pack(side='left', fill='x', expand=True)
@@ -465,19 +459,10 @@ class App(PetMixin, tk.Tk):
         self.server_list_box = tk.Frame(body, bg=SURFACE)
         self.server_list_box.pack(fill='x')
         self.fill_server_list(self.server_list_box)
-        tk.Label(body, text='Бесплатные тестовые серверы — в каталоге Supabase. Свой VPS добавляется кнопкой выше.',
+        tk.Label(body, text='Список стран приходит из Supabase. Бесплатные тестовые релеи могут '
+                            'пропадать — тогда «Обновить каталог».',
                  bg=SURFACE, fg=DIM, font=font(8), anchor='w', justify='left',
                  wraplength=max(240, self.winfo_width() - 120)).pack(anchor='w', pady=(8, 0))
-
-        card = Card(parent)
-        card.pack(fill='x')
-        body = card.body
-        tk.Label(body, text='Каталог по HTTPS (JSON, Supabase)', bg=SURFACE, fg=TEXT,
-                 font=font(12, 'bold')).pack(anchor='w')
-        ttk.Entry(body, textvariable=self.catalog_url).pack(fill='x', pady=(8, 0))
-        note = tk.Label(body, textvariable=self.catalog_status, bg=SURFACE, fg=DIM, font=font(8),
-                        anchor='w', justify='left', wraplength=max(240, self.winfo_width() - 120))
-        note.pack(anchor='w', pady=(6, 0))
 
     def fill_server_list(self, holder):
         if holder is None or not holder.winfo_exists():
@@ -497,30 +482,27 @@ class App(PetMixin, tk.Tk):
                           command=lambda s=server: self.choose_server(s))
             row.pack(fill='x', pady=3)
             shown += 1
-            if shown >= 40:
+            if shown >= 60:
                 break
         if not shown:
-            tk.Label(holder, text='Пока нет серверов. Добавьте свой или обновите каталог.',
+            tk.Label(holder, text='Список пуст — нажмите «Обновить каталог».',
                      bg=SURFACE, fg=MUTED, font=font(9), anchor='w').pack(anchor='w', pady=8)
 
     def choose_server(self, server):
         self.server_choice.set(server.key)
         self.settings_changed()
-        self.island.set_state(country=server.country or '—', city=server.city,
-                              server=server.label())
-        self.show_page('home')
-        if self.ready:
-            self.toast_tone('Сервер изменён. Перезапустите подключение.', 'warn')
-        else:
-            self.toast_tone(f'Сервер: {server.label()}', 'info')
+        if getattr(self, 'island', None) is not None:
+            self.island.set_state(**self.island_state())
+            self.island.set_servers(self.server_list)
+        self.refresh_home()
+        if self.page_key == 'servers' and self.current_page is not None:
+            self.show_page('servers', force=True)
+        self.toast_tone(f'Сервер: {server.label()}' + ('  ·  переподключитесь' if self.ready else ''), 'info')
 
     def set_chain(self, server):
         self.chain_choice.set(server.key)
         self.settings_changed()
-        if self.ready:
-            self.toast_tone('Промежуточный сервер применится после переподключения.', 'warn')
-        else:
-            self.toast_tone(f'Промежуточный сервер: {server.label()}', 'info')
+        self.toast_tone(f'Промежуточный сервер: {server.label()}', 'info')
 
     def test_server(self):
         server = self.selected_server(self.server_choice)
@@ -540,12 +522,8 @@ class App(PetMixin, tk.Tk):
                 self.results.put(('toast', (f'Сервер недоступен: {exc}', 'warn')))
         threading.Thread(target=work, daemon=True).start()
 
-    def open_server_picker(self):
-        """The island is the server picker: show the sheet with all servers."""
-        self.show_page('servers')
-
     def close_server_picker(self):
-        return
+        self.island_clear()
 
     # -------------------------------------------------------------- settings
     def build_settings(self, parent):
@@ -661,7 +639,8 @@ class App(PetMixin, tk.Tk):
     def build_help(self, parent):
         self.heading(parent, 'Подключение по DPI', 'Прокси не меняет системные настройки сам — это шаг за шагом.')
         steps = [
-            ('1', 'Запустите подключение', 'Нажмите «Подключиться» в капсуле сверху. Внутри появится адрес.'),
+            ('1', 'Запустите подключение', 'На главной нажмите круглую кнопку — она станет «Подключено», '
+                                           'а адрес появится ниже.'),
             ('2', 'Откройте настройки браузера', 'Firefox: Настройки → Основные → Настройки сети → Настроить.'),
             ('3', 'Укажите SOCKS5', f'Хост 127.0.0.1, порт {self.port.get() or "1080"}, выберите SOCKS v5 '
                                    'и включите «DNS через SOCKS v5».'),
@@ -723,7 +702,7 @@ class App(PetMixin, tk.Tk):
     def toast_tone(self, message, tone='info'):
         if getattr(self, 'toast', None) is not None:
             self.toast.show(message, tone)
-            self.toast.pack(fill='x', padx=18, pady=(0, 4), before=self.content)
+            self.toast.pack(fill='x', padx=10, pady=(2, 0), before=self.content)
             self.after(6000, self.clear_toast)
 
     def clear_toast(self):
@@ -764,18 +743,17 @@ class App(PetMixin, tk.Tk):
                 self.speed_value = delta / 1024.0
                 self.speed_peak = max(self.speed_peak, self.speed_value)
                 self.island.push_speed(self.speed_value)
-                if getattr(self, 'spark', None) is not None and self.speed_tick_alive:
-                    try:
-                        self.spark.push(self.speed_value)
-                        self.speed_big.config(text=self.island._format_speed(self.speed_value))
-                    except tk.TclError:
-                        pass
         else:
             self._last_counters = None
             if self.speed_value:
                 self.speed_value = 0.0
-        self.island.set_state(uptime=self.uptime_text())
+        self.island.set_state(uptime=self.uptime_text(), speed=self.island._format_speed(self.speed_value))
         self.island.tick()
+        if getattr(self, 'power', None) is not None:
+            try:
+                self.power.tick()
+            except tk.TclError:
+                pass
         try:
             self.refresh_home()
         except tk.TclError:
@@ -867,7 +845,7 @@ class App(PetMixin, tk.Tk):
         self.pending_proxy = proxy
         self.status.set('Подключаемся…')
         self.status_hint.set('Запускаем локальный прокси и проверяем сервер.')
-        self.island.set_state(status='connecting')
+        self.island.set_state(**self.island_state())
         self.refresh_home()
 
         def work():
@@ -890,7 +868,7 @@ class App(PetMixin, tk.Tk):
         if error is not None:
             self.status.set('Не подключено')
             self.status_hint.set('Проверьте порт и сервер, затем попробуйте снова.')
-            self.island.set_state(status='off')
+            self.island.set_state(**self.island_state())
             self.play_sound('error')
             self.react_pet('proxy_error')
             self.refresh_home()
@@ -904,11 +882,7 @@ class App(PetMixin, tk.Tk):
         self.ready = True
         self.address.set(f'{HOST}:{port}')
         self.profile_display.set(self.profile_text(values['preset']))
-        server = self.selected_server(self.server_choice)
-        self.island.set_state(status='on', country=(server.country if server else 'Локально') or '—',
-                              city=server.city if server else '', uptime='00:00:00',
-                              server=(server.label() if server else 'Локальный прокси'),
-                              route='Через сервер' if server else 'Напрямую')
+        self.island.set_state(**self.island_state())
         self.status.set('Подключено')
         self.status_hint.set('Адрес для браузера готов — можно открывать сайты.')
         self.play_sound('on')
@@ -933,13 +907,8 @@ class App(PetMixin, tk.Tk):
         self.address.set('Нет активного адреса')
         self.profile_display.set('Не запущен')
         self.status.set('Не подключено')
-        self.status_hint.set('Выберите сервер в центре сверху и нажмите «Подключиться».')
-        server = self.selected_server(self.server_choice)
-        self.island.set_state(status='off', uptime='—', speed='0',
-                              country=(server.country if server else '—') or '—',
-                              city=server.city if server else '',
-                              server=(server.label() if server else 'Выбрать сервер'),
-                              route='Локально')
+        self.status_hint.set('Нажмите круглую кнопку, чтобы подключиться.')
+        self.island.set_state(**self.island_state())
         self.refresh_home()
         self.refresh_help()
         self.toast_tone('Отключено', 'info')
@@ -1082,7 +1051,9 @@ class App(PetMixin, tk.Tk):
             self.server_labels()
             self.server_choice.set(server.key)
             self.settings_changed()
-            self.island.set_state(country=server.country or '—', city=server.city, server=server.label())
+            if getattr(self, 'island', None) is not None:
+                self.island.set_state(**self.island_state())
+                self.island.set_servers(self.server_list)
             if self.page_key == 'servers' and self.current_page is not None:
                 self.show_page('servers', force=True)
             self.toast_tone(f'Добавлен {server.label()}', 'ok')
