@@ -202,8 +202,8 @@ class ApiTest(unittest.TestCase):
         self.fail('status never reached %s: %s' % (wanted, self.state()['status']))
 
 
-class WindowFallbackTest(unittest.TestCase):
-    """``App.show()`` must always end with a working interface, never a crash."""
+class WindowTest(unittest.TestCase):
+    """The interface must open as an app window — never as a browser tab."""
 
     def setUp(self):
         self.config = tempfile.TemporaryDirectory()
@@ -217,56 +217,78 @@ class WindowFallbackTest(unittest.TestCase):
         self.env.stop()
         self.config.cleanup()
 
-    def test_missing_webview_opens_a_browser_window(self):
-        with patch.dict(sys.modules, {'webview': None}), \
-                patch.object(tw1gss, 'BROWSER_NAMES', ('msedge',)), \
-                patch.object(tw1gss, '_find_browser', return_value=Path('/usr/bin/msedge')), \
-                patch.object(tw1gss.subprocess, 'Popen') as popen:
-            self.assertEqual(self.app.show(), 'app-window')
-        command = popen.call_args[0][0]
-        self.assertIn('--app=http://127.0.0.1:', command[1])
-        self.assertTrue(any(item.startswith('--user-data-dir=') for item in command))
+    def test_show_opens_the_app_window(self):
+        with patch.dict(sys.modules, {'webview': SimpleNamespace()}), \
+                patch.object(tw1gss, '_run_window', return_value=object()) as runner, \
+                patch.object(tw1gss, 'desktop_ready', return_value=(True, '')):
+            self.assertEqual(self.app.show(), 'window')
+        self.assertEqual(runner.call_args[0][0], self.app.url)
 
-    def test_missing_webview_and_no_browser_falls_back_to_a_tab(self):
-        with patch.dict(sys.modules, {'webview': None}), \
-                patch.object(tw1gss, '_find_browser', return_value=None), \
-                patch.object(tw1gss.webbrowser, 'open') as opener:
-            self.assertEqual(self.app.show(), 'browser')
-        self.assertEqual(opener.call_args[0][0], self.app.url)
+    def test_show_refuses_to_open_a_browser(self):
+        with patch.object(tw1gss, 'desktop_ready',
+                          return_value=(False, 'нужен WebView2')):
+            with self.assertRaises(tw1gss.WindowError) as caught:
+                self.app.show()
+        self.assertIn('WebView2', str(caught.exception))
 
-    def test_broken_webview_backend_falls_back(self):
-        fake = SimpleNamespace(create_window=lambda *a, **k: SimpleNamespace(),
-                               start=lambda *a, **k: (_ for _ in ()).throw(RuntimeError('no display')))
+    def test_missing_webview_is_a_window_error(self):
+        with patch.dict(sys.modules, {'webview': None}):
+            ready, reason = tw1gss.desktop_ready()
+        self.assertFalse(ready)
+        self.assertIn('pywebview', reason)
+
+    def test_missing_webview2_runtime_is_reported(self):
+        fake = SimpleNamespace()
         with patch.dict(sys.modules, {'webview': fake}), \
-                patch.object(tw1gss, 'BROWSER_NAMES', ()), \
-                patch.object(tw1gss.webbrowser, 'open') as opener:
-            self.assertEqual(self.app.show(), 'browser')
-        self.assertTrue(opener.called)
+                patch.object(tw1gss.sys, 'platform', 'win32'), \
+                patch.object(tw1gss, 'webview2_version', return_value=''):
+            ready, reason = tw1gss.desktop_ready()
+        self.assertFalse(ready)
+        self.assertIn('WebView2', reason)
+        with patch.dict(sys.modules, {'webview': fake}), \
+                patch.object(tw1gss.sys, 'platform', 'win32'), \
+                patch.object(tw1gss, 'webview2_version', return_value='120.0.0.0'):
+            self.assertEqual(tw1gss.desktop_ready(), (True, ''))
 
-    def test_show_never_raises_without_any_browser(self):
-        with patch.dict(sys.modules, {'webview': None}), \
-                patch.object(tw1gss, 'BROWSER_NAMES', ()), \
-                patch.object(tw1gss.webbrowser, 'open', side_effect=OSError('no xdg-open')):
-            self.assertEqual(self.app.show(), 'browser')
+    def test_main_shows_the_explanation_instead_of_a_browser(self):
+        with patch.object(tw1gss, 'desktop_ready', return_value=(False, 'нет окна')), \
+                patch.object(tw1gss, '_explain') as explain, \
+                patch('tw1gss.App') as app_class:
+            self.assertEqual(tw1gss.main([]), 2)
+        explain.assert_called_once_with('нет окна')
+        self.assertFalse(app_class.called)
 
-    def test_closing_the_browser_window_closes_the_program(self):
-        def wait(timeout=None):
-            if timeout is not None:                 # window still open at first
-                raise tw1gss.subprocess.TimeoutExpired('msedge', timeout)
-            return 0                                # then the user closed it
+    def test_main_runs_the_window_and_closes_the_engine(self):
+        events = []
 
-        process = SimpleNamespace(wait=wait, terminate=lambda: None)
-        with patch.dict(sys.modules, {'webview': None}), \
-                patch.object(tw1gss, 'BROWSER_NAMES', ('msedge',)), \
-                patch.object(tw1gss, '_find_browser', return_value=Path('/usr/bin/msedge')), \
-                patch.object(tw1gss.subprocess, 'Popen', return_value=process):
+        def run_window(url):
+            events.append(('window', url))
+
+        with patch.object(tw1gss, 'desktop_ready', return_value=(True, '')), \
+                patch.object(tw1gss, '_run_window', side_effect=run_window), \
+                patch.object(tw1gss.App, 'close', lambda self: events.append(('close', ''))):
             self.assertEqual(tw1gss.main([]), 0)
+        self.assertEqual(events[0][0], 'window')
+        self.assertEqual(events[-1][0], 'close')
 
-    def test_browser_names_are_used_by_the_lookup(self):
-        with patch.object(tw1gss, '_find_browser', return_value=None) as finder:
-            self.app._show_browser_app()
-        tried = [call[0][0] for call in finder.call_args_list]
-        self.assertEqual(tried, list(tw1gss.BROWSER_NAMES))
+    def test_serve_mode_never_opens_a_window(self):
+        with patch.object(tw1gss, '_run_window') as runner, \
+                patch.object(tw1gss.time, 'sleep', side_effect=KeyboardInterrupt):
+            self.assertEqual(tw1gss.main(['--serve']), 0)
+        self.assertFalse(runner.called)
+
+    def test_crashing_window_backend_is_explained(self):
+        with patch.object(tw1gss, 'desktop_ready', return_value=(True, '')), \
+                patch.object(tw1gss, '_run_window', side_effect=RuntimeError('no display')), \
+                patch.object(tw1gss, '_explain') as explain:
+            self.assertEqual(tw1gss.main([]), 2)
+        self.assertIn('no display', explain.call_args[0][0])
+
+    def test_the_menu_has_no_browser_shortcut(self):
+        html = (Path(tw1gss.__file__).resolve().parent / 'ui' / 'index.html').read_text(
+            encoding='utf-8')
+        self.assertNotIn('Сайт проекта', html)
+        self.assertNotIn('target="_blank"', html)
 
 
 class UiFilesTest(unittest.TestCase):
@@ -294,6 +316,27 @@ class UiFilesTest(unittest.TestCase):
         self.assertIn('Подключиться', html)
         self.assertIn('Выбрать свой сервер', html)
         self.assertNotIn('twigs', html.lower())
+
+    def test_island_centres_region_time_and_speed(self):
+        html = (self.root / 'ui' / 'index.html').read_text(encoding='utf-8')
+        for element in ('id="island-region"', 'id="island-uptime"', 'id="island-speed"',
+                        'id="island-sheet"'):
+            self.assertIn(element, html)
+        for label in ('Регион', 'Время', 'Скорость'):
+            self.assertIn(label, html)
+        css = (self.root / 'ui' / 'app.css').read_text(encoding='utf-8')
+        self.assertIn('justify-self: center', css)          # the capsule sits centred
+        script = (self.root / 'ui' / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('island-uptime', script)
+        self.assertIn('island-speed', script)
+        self.assertIn('#island-region', script)             # clicking the region opens the list
+
+    def test_connect_button_is_round(self):
+        css = (self.root / 'ui' / 'app.css').read_text(encoding='utf-8')
+        button = css.split('.power {', 1)[1].split('}', 1)[0]
+        self.assertIn('border-radius: 50%', button)
+        self.assertIn('width: 250px', button)
+        self.assertIn('height: 250px', button)
 
     def test_palette_is_used(self):
         css = (self.root / 'ui' / 'app.css').read_text(encoding='utf-8').lower()

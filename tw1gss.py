@@ -1,7 +1,8 @@
 """Tw1gss desktop app: a local web interface instead of a Tk window.
 
 The UI is plain HTML/CSS/JS served by a tiny stdlib HTTP server on ``127.0.0.1``
-and opened in the default browser or in a minimal native window. Python keeps
+and shown in an app window (WebView2 on Windows, WebKitGTK on Linux, WKWebView
+on macOS). Python keeps
 only what it is good at — the SOCKS5/DPI engine, the Supabase catalogue and the
 settings file — and talks to the interface over a small JSON API.
 
@@ -17,18 +18,14 @@ Run ``python3 tw1gss.py`` (or the packaged ``Tw1gssDPI.exe``); nothing else is
 required.
 """
 import http.client
+import importlib
 import json
 import mimetypes
-import os
-import shutil
 import socket
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.parse
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -47,30 +44,88 @@ from engine import HOST, PROFILES, ProxyServer
 API_VERSION = 1
 UI_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) / 'ui'
 
-BROWSER_NAMES = ('msedge', 'chrome', 'chromium', 'brave', 'chromium-browser',
-                 'google-chrome', 'microsoft-edge')
+# Where WebView2 may live when the runtime is installed for one user only.
+WEBVIEW2_GUID = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+WEBVIEW2_KEYS = ('SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\' + WEBVIEW2_GUID,
+                 'SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\' + WEBVIEW2_GUID)
+
+WINDOW_TITLE = 'Tw1gss'
+WINDOW_SIZE = (1080, 760)
+WINDOW_MIN_SIZE = (380, 560)
 
 
-def _find_browser(name):
-    """Path to an installed Chromium-family browser, or ``None``."""
-    found = shutil.which(name)
-    if found:
-        return found
-    roots = []
-    if sys.platform == 'win32':
-        for env in ('PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'):
-            base = os.environ.get(env)
-            if base:
-                roots += [Path(base) / 'Microsoft/Edge/Application/msedge.exe',
-                          Path(base) / 'Google/Chrome/Application/chrome.exe',
-                          Path(base) / 'BraveSoftware/Brave-Browser/Application/brave.exe']
-    elif sys.platform == 'darwin':
-        roots += [Path('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'),
-                  Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')]
-    for candidate in roots:
-        if candidate.is_file():
-            return candidate
-    return None
+class WindowError(Exception):
+    """The interface needs a real app window; there is no browser fallback."""
+
+
+def webview2_version():
+    """Version string of the installed WebView2 runtime, or ``''``."""
+    if sys.platform != 'win32':
+        return ''
+    try:
+        import winreg
+    except ImportError:                                  # not Windows after all
+        return ''
+    for key in WEBVIEW2_KEYS:
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(root, key) as handle:
+                    value, _ = winreg.QueryValueEx(handle, 'pv')
+            except OSError:
+                continue
+            if value:
+                return str(value)
+    return ''
+
+
+def desktop_ready():
+    """``(ready, reason)`` — can this machine open the app window at all?"""
+    try:
+        importlib.import_module('webview')
+    except Exception as exc:
+        return False, ('Не найден компонент окна приложения (pywebview). '
+                       'Запустите Установить-компоненты.bat или Tw1gssSetup.exe. '
+                       f'Подробность: {exc}')
+    if sys.platform == 'win32' and not webview2_version():
+        return False, ('Не найден системный компонент WebView2. Он входит в Windows 11 и '
+                       'ставится вместе с Edge; если его нет — запустите '
+                       'Установить-компоненты.bat.')
+    return True, ''
+
+
+def _run_window(url, on_shown=None):
+    """Open the app window and block until the user closes it."""
+    import webview
+    window = webview.create_window(
+        WINDOW_TITLE, url, width=WINDOW_SIZE[0], height=WINDOW_SIZE[1],
+        min_size=WINDOW_MIN_SIZE, background_color='#10002b',
+        text_select=False, confirm_close=False)
+    gui = 'edgechromium' if sys.platform == 'win32' else (
+        'cocoa' if sys.platform == 'darwin' else 'gtk')
+    if on_shown is not None:
+        on_shown(window)
+    webview.start(gui=gui, private_mode=True)
+    return window
+
+
+def _explain(message):
+    """Tell the user what is missing in a window they can actually read."""
+    print(f'Tw1gss: {message}')
+    try:
+        import webview
+        webview.create_window(
+            f'{WINDOW_TITLE} — нужен компонент окна', html=(
+                '<!DOCTYPE html><html lang="ru"><meta charset="utf-8">'
+                '<style>body{margin:0;padding:28px;font:15px/1.5 "Segoe UI",system-ui,sans-serif;'
+                'background:#10002b;color:#f5edff}h1{font-size:18px;margin:0 0 12px;color:#e0aaff}'
+                'code{background:#240046;padding:2px 6px;border-radius:6px}p{margin:0 0 10px}'
+                '</style><h1>Tw1gss не может открыть своё окно</h1><p>' + message + '</p>'
+                '<p>Команды: <code>Установить-компоненты.bat</code> рядом с программой или '
+                'запуск <code>Tw1gssSetup.exe</code>.</p>'),
+            width=560, height=300)
+        webview.start()
+    except Exception:
+        pass
 
 
 class ApiError(Exception):
@@ -624,55 +679,16 @@ class App:
                 pass
 
     def show(self):
-        """Open the interface: native window if available, else a browser app window.
+        """Open the real app window; never hand the interface to a browser.
 
-        Every failure path must leave a working interface: no pywebview, no
-        WebView2, no display or a broken GUI backend all fall through to the
-        installed browser, and the browser fallback itself never raises.
+        Raises :class:`WindowError` when the machine has no usable WebView, so
+        ``main()`` can explain the fix instead of silently opening a web page.
         """
-        try:
-            from webview import create_window, start            # pywebview, optional
-        except Exception:                    # not installed / no runtime here
-            return self._show_browser_app()
-        try:
-            self.window = create_window('Tw1gss', self.url, width=1080, height=760,
-                                        min_size=(380, 560), background_color='#10002b',
-                                        text_select=False, confirm_close=False)
-            start(gui=self._gui_hint(), private_mode=True)
-            return 'window'
-        except Exception:                    # no display, no WebView2, broken backend
-            self.window = None
-            return self._show_browser_app()
-
-    @staticmethod
-    def _gui_hint():
-        if sys.platform == 'win32':
-            return 'edgechromium'
-        if sys.platform == 'darwin':
-            return 'cocoa'
-        return 'gtk'
-
-    def _show_browser_app(self):
-        """A chromeless Edge/Chrome window looks like a real app; a tab is the fallback."""
-        profile = Path(tempfile.gettempdir()) / 'Tw1gss-window'
-        for name in BROWSER_NAMES:
-            executable = _find_browser(name)
-            if not executable:
-                continue
-            try:
-                self.browser_process = subprocess.Popen(
-                    [str(executable), f'--app={self.url}',
-                     '--window-size=1080,760', f'--user-data-dir={profile}',
-                     '--no-first-run', '--no-default-browser-check'],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                return 'app-window'
-            except OSError:
-                continue
-        try:
-            webbrowser.open(self.url)
-        except Exception:              # no browser on this machine at all
-            pass
-        return 'browser'
+        ready, reason = desktop_ready()
+        if not ready:
+            raise WindowError(reason)
+        self.window = _run_window(self.url)
+        return 'window'
 
     def close(self):
         self.stop_event.set()
@@ -685,56 +701,38 @@ class App:
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    options = {'host': '127.0.0.1', 'port': None, 'serve': False}
-    rest = []
-    index = 0
-    while index < len(argv):
-        item = argv[index]
-        if item in ('--host', '--port') and index + 1 < len(argv):
-            options[item[2:]] = argv[index + 1]
-            index += 2
-            continue
-        if item == '--serve':
-            options['serve'] = True
-        else:
-            rest.append(item)
-        index += 1
-    app = App(host=options['host'], port=options['port'])
-    mode = 'serve' if options['serve'] else app.show()
-    if mode == 'window':
-        # pywebview kept its own event loop until the window was closed.
-        app.close()
-        return 0
-    if mode == 'app-window' and app.browser_process is not None:
-        # Closing the browser window closes the program — no hidden process.
-        # A browser that hands the window to an already running instance exits
-        # at once; in that case keep serving like the tab fallback below.
-        threading.Thread(target=app.tick, daemon=True).start()
+    # ``--serve`` is a developer switch: serve the API only, no window at all.
+    if '--serve' in argv:
+        app = App()
+        print(f'Tw1gss API: {app.url}  (Ctrl+C — выход)')
         try:
-            app.browser_process.wait(timeout=3)
-            detached = True
-        except subprocess.TimeoutExpired:
-            detached = False
+            threading.Thread(target=app.tick, daemon=True).start()
+            while True:
+                time.sleep(0.5)
         except KeyboardInterrupt:
+            pass
+        finally:
             app.close()
-            return 0
-        if not detached:
-            try:
-                app.browser_process.wait()
-            except KeyboardInterrupt:
-                pass
-            app.close()
-            return 0
-    # Browser window or tab: keep serving until the user stops the program.
-    print(f'Tw1gss запущен: {app.url}  (Ctrl+C — выход)')
+        return 0
+
+    ready, reason = desktop_ready()
+    if not ready:
+        _explain(reason)
+        return 2
+
+    app = App()
+    threading.Thread(target=app.tick, daemon=True).start()
     try:
-        threading.Thread(target=app.tick, daemon=True).start()
-        while True:
-            time.sleep(0.5)
-    except KeyboardInterrupt:
-        pass
-    finally:
+        _run_window(app.url)
+    except WindowError as exc:                 # runtime appeared/vanished mid-run
+        _explain(str(exc))
         app.close()
+        return 2
+    except Exception as exc:                   # the window backend itself failed
+        _explain(f'Окно не открылось: {exc}')
+        app.close()
+        return 2
+    app.close()
     return 0
 
 

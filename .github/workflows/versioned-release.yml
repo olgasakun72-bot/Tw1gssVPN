@@ -52,7 +52,7 @@ jobs:
           version=$(tr -d '\n\r' < VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid VERSION' >&2; exit 1; }
           tag="v$version"
-          zip -qry release-files/Tw1gss-documentation.zip README.md RELEASE_NOTES.md docs assets/logo.png installer/Установка.txt
+          zip -qry release-files/Tw1gss-documentation.zip README.md RELEASE_NOTES.md docs assets/logo.png installer/Установка.txt "Установить-компоненты.bat"
           cd release-files
           test -f "Tw1gss-Setup-$version.exe" || { echo "Missing Tw1gss-Setup-$version.exe" >&2; ls -l >&2; exit 1; }
           test -f Tw1gssDPI-Windows-x64.zip

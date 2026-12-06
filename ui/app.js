@@ -91,6 +91,7 @@
     document.querySelectorAll(".page").forEach(function (section) {
       section.hidden = section.dataset.page !== page;
     });
+    document.body.classList.toggle("page-home", page === "home");
     document.querySelectorAll(".nav-item").forEach(function (button) {
       if (button.dataset.page === page) {
         button.setAttribute("aria-current", "page");
@@ -213,14 +214,15 @@
   function openSheet() {
     if (!state) { return; }
     $("island-sheet").hidden = false;
-    $("island").setAttribute("aria-expanded", "true");
+    $("island-region").setAttribute("aria-expanded", "true");
     renderServers();
+    $("sheet-search").value = "";
     $("sheet-search").focus();
   }
 
   function closeSheet() {
     $("island-sheet").hidden = true;
-    $("island").setAttribute("aria-expanded", "false");
+    $("island-region").setAttribute("aria-expanded", "false");
   }
 
   function toggleSheet() {
@@ -240,35 +242,33 @@
     power.classList.toggle("is-on", on);
     power.classList.toggle("is-busy", busy);
     power.disabled = busy;
-    $("power-label").textContent = on ? "Подключено" : "Подключиться";
+    $("power-label").textContent = on ? "Подключено" : (busy ? "Подключаемся" : "Подключиться");
+    $("power-sub").textContent = "SOCKS5 · " + state.port;
 
     var island = $("island");
     island.classList.toggle("is-on", on);
     island.classList.toggle("is-busy", busy);
-    $("island-server").textContent = state.server ? serverTitle(state.server) : "Сервер не выбран";
-    $("island-meta").textContent = on
-      ? "подключено · " + state.address
-      : (busy ? "подключаемся…" : (state.server && state.server.host
-          ? state.server.host + ":" + state.server.port : "Нажмите, чтобы выбрать сервер"));
+    $("island-region-name").textContent = state.server
+      ? (state.server.country || state.server.city || "сервер") : "не выбран";
+    $("island-region-name").title = state.server ? state.server.label : "";
+    $("island-uptime").textContent = on ? state.uptime : "00:00:00";
+    $("island-speed").textContent = on ? money(state.speed) : "0 КБ/с";
 
     $("hero-hint").textContent = on
       ? "Маршрут работает. Укажите в браузере SOCKS5 " + state.address + "."
       : (state.error ? state.error
         : (busy ? "Проверяем связь с сервером…"
-          : "Выберите сервер в капсуле сверху и нажмите кнопку."));
+          : (state.server ? "Сервер выбран — нажмите «Подключиться»."
+            : "Выберите регион в капсуле сверху и нажмите кнопку.")));
 
+    $("stat-mode").textContent = state.settings && state.settings.preset === "Без обхода"
+      ? "Прокси" : "Авто";
     $("stat-address").textContent = state.address || "—";
-    $("stat-uptime").textContent = state.uptime || "—";
-    $("stat-speed").textContent = money(state.speed);
-
-    $("latency-chip").hidden = !on;
-    $("latency-chip").textContent = on ? "SOCKS5 " + state.port : "";
+    $("stat-peak").textContent = money(state.speed_peak);
 
     $("help-port").textContent = state.port;
     $("brave-input").value = state.brave || (on ? "Команда доступна в Windows" : "");
     $("btn-brave").disabled = !state.brave;
-
-    $("island-server").title = state.server ? state.server.label : "";
 
     if (!$("island-sheet").hidden) { renderServers(); }
     if (currentPage === "servers") { renderServerPage(); }
@@ -277,7 +277,7 @@
     $("catalog-status").textContent = state.catalog_status || "";
     var total = state.servers.length;
     $("sheet-meta").textContent = total + " " + plural(total, "сервер", "сервера", "серверов")
-      + " · нажмите на строку";
+      + " · нажмите на регион";
 
     $("check-result").textContent = state.error || state.result || "";
   }
@@ -410,7 +410,7 @@
         return data;
       })
       .catch(function (err) {
-        $("island-meta").textContent = "Нет связи с Tw1gss…";
+        $("hero-hint").textContent = "Нет связи с Tw1gss…";
         throw err;
       });
   }
@@ -430,7 +430,10 @@
       button.addEventListener("click", function () { showPage(button.dataset.page); });
     });
 
-    $("island").addEventListener("click", toggleSheet);
+    $("island-region").addEventListener("click", function (event) {
+      event.stopPropagation();
+      toggleSheet();
+    });
     $("sheet-close").addEventListener("click", closeSheet);
     $("sheet-search").addEventListener("input", renderServers);
     $("servers-search").addEventListener("input", renderServerPage);
@@ -442,7 +445,7 @@
       if (event.key === "Escape") { closeSheet(); }
     });
     document.addEventListener("click", function (event) {
-      if (event.target.closest("#island-sheet") || event.target.closest("#island")) { return; }
+      if (event.target.closest("#island-sheet") || event.target.closest("#island-region")) { return; }
       closeSheet();
     });
 
