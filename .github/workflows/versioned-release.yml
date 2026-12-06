@@ -60,4 +60,10 @@ jobs:
           test -f Tw1gssDPI-Linux-x86_64.tar.gz
           test -f Tw1gssDPI-macOS-arm64.zip
           sha256sum Tw1gss* > SHA256SUMS.txt
-          gh release create "$tag" --target "$SOURCE_SHA" --title "Tw1gss DPI $tag" --notes-file ../RELEASE_NOTES.md Tw1gss* SHA256SUMS.txt
+          # Re-running a version republishes it instead of failing on an existing tag.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" Tw1gss* SHA256SUMS.txt --clobber
+            gh release edit "$tag" --title "Tw1gss DPI $tag" --notes-file ../RELEASE_NOTES.md
+          else
+            gh release create "$tag" --target "$SOURCE_SHA" --title "Tw1gss DPI $tag" --notes-file ../RELEASE_NOTES.md Tw1gss* SHA256SUMS.txt
+          fi
