@@ -215,10 +215,11 @@ class App(tk.Tk):
                 self.drawer = Drawer(self, DRAWER, command=self.on_drawer)
                 self.backdrop = Backdrop(self, command=lambda: self.toggle_drawer(False))
             self.backdrop.place(x=0, y=0, relwidth=1, relheight=1)
-            self.backdrop.lift()
             self.drawer.place(x=0, y=0, width=Drawer.WIDTH + 8,
                               height=max(420, self.winfo_height()))
-            self.drawer.lift()
+            # place() order is enough: the drawer itself is created after the
+            # backdrop, and Canvas has no widget-level lift() (only tag_raise).
+
             self.drawer.set_active(self.page_key)
             self.drawer.slide = 0.0
             self.drawer.animate(True)
