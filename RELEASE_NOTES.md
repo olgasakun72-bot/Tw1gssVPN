@@ -1,4 +1,4 @@
-## Tw1gss DPI · v0.1.0
+## Tw1gss DPI · v0.2.0
 
 Новая оболочка: выдвижная панель слева, круглая кнопка подключения в центре,
 Dynamic Island с выдвижным списком наших серверов. 81 страна в каталоге Supabase.
@@ -11,7 +11,7 @@ Dynamic Island с выдвижным списком наших серверов.
 
 | Файл | Для чего |
 | --- | --- |
-| `Tw1gss-Setup-0.1.0.exe` | Установщик Windows: ставится в профиль пользователя, обновляется поверх без потери данных |
+| `Tw1gss-Setup-0.2.0.exe` | Установщик Windows: ставится в профиль пользователя, обновляется поверх без потери данных |
 | `Tw1gss-Setup-Windows-x64.zip` | Установщик + мастер обновлений `Tw1gssSetup.exe` + инструкция |
 | `Tw1gssDPI-Windows-x64.zip` | Портативная сборка Windows x64 |
 | `Tw1gssDPI-Linux-x86_64.tar.gz` | Linux x86-64 |
@@ -49,4 +49,4 @@ Dynamic Island с выдвижным списком наших серверов.
 
 ---
 
-**English:** Tw1gss 0.1.0 is a new shell: a slim arrow at the top-left slides out a panel with Home, Settings, Servers and Website; the Home screen is a single large round Connect button that turns green and reads "Connected" once online; the Dynamic Island at the top expands into a dropdown of our servers with an "Add my own server" row and has no separate disconnect button. The Supabase catalogue now really ships 81 countries of test SOCKS5 relays, read anonymously over HTTPS. Violet palette #10002b…#e0aaff, vector-drawn UI without blur, adaptive from 360 px to ultrawide, smaller builds. Still not a full VPN; test relays are third-party and may be unreliable.
+**English:** Tw1gss 0.2.0 is a new shell: a slim arrow at the top-left slides out a panel with Home, Settings, Servers and Website; the Home screen is a single large round Connect button that turns green and reads "Connected" once online; the Dynamic Island at the top expands into a dropdown of our servers with an "Add my own server" row and has no separate disconnect button. The Supabase catalogue now really ships 81 countries of test SOCKS5 relays, read anonymously over HTTPS. Violet palette #10002b…#e0aaff, vector-drawn UI without blur, adaptive from 360 px to ultrawide, smaller builds. Still not a full VPN; test relays are third-party and may be unreliable.
