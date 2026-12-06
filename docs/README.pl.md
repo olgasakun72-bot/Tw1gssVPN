@@ -16,6 +16,6 @@ Wersje próbne i sumy SHA-256 są dostępne w [Releases](https://github.com/olga
 
 Na komputerze dostępne są strategie TCP i eksperymentalny SOCKS UDP IPv4; na urządzeniach mobilnych tylko TCP CONNECT i opcjonalny podział pierwszej wysyłki. DNS korzysta z systemu. Inne lokalne aplikacje mogą używać proxy bez uwierzytelnienia. Nie traktuj go jako narzędzia prywatności lub bezpieczeństwa; używaj HTTPS. Obejście blokad nie jest gwarantowane.
 
-## Twigs i języki
+## Interfejs
 
-Na komputerze dostępna jest kotka Twigs i opcjonalny czat z lokalnym Ollama; obserwacja jest domyślnie wyłączona, a każde sterowanie proxy wymaga potwierdzenia. Angielski interfejs na komputerze jest częściowy, niektóre komunikaty są po rosyjsku. Na urządzeniach mobilnych dostępna jest mała wersja offline: karmienie, głaskanie i zabawa; reakcje resetują się po zamknięciu, pełnej opieki i czatu jeszcze nie ma. Interfejs mobilny obsługuje polski, angielski, rosyjski, hiszpański, ukraiński i niemiecki; inne języki korzystają z angielskiego. To krótki przewodnik; szczegółowa dokumentacja jest na razie po [rosyjsku](../README.md).
+Od wersji 0.4.0 interfejs komputerowy to strona WWW (HTML/CSS/JS) w systemowym WebView; silnik w Pythonie udostępnia ją wyłącznie pod lokalnym adresem 127.0.0.1. Kotka została usunięta. Lewy panel zawiera Główną, Serwery, Ustawienia i Pomoc; kapsuła u góry wybiera serwer, a duży okrągły przycisk łączy.

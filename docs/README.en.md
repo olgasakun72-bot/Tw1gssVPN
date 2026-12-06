@@ -16,6 +16,6 @@ Get preview files and SHA-256 checksums from [Releases](https://github.com/olgas
 
 Desktop has TCP strategies and experimental IPv4 SOCKS UDP; mobile currently has TCP CONNECT and optional first-send splitting only. DNS is resolved by the operating system. The unauthenticated local proxy can be used by other local apps. Avoid treating it as a privacy or security tool; use HTTPS. None of the methods guarantees bypass.
 
-## Twigs and languages
+## Interface
 
-Desktop has the Twigs pet and optional local Ollama chat; observation is off by default and proxy control requires confirmation. The desktop English interface is partial: some notices remain Russian. Mobile has a small offline feed/pet/play preview; reactions reset on closing and full care and chat are not yet ported. Mobile interface languages: English, Russian, Spanish, Ukrainian, German and Polish; other languages fall back to English. This is a short guide; the detailed documentation is currently in [Russian](../README.md).
+Since 0.4.0 the desktop interface is a web page (HTML/CSS/JS) shown in a system WebView, with the Python proxy engine serving it over loopback HTTP on 127.0.0.1 only. The pet is gone. The left panel has Home, Servers, Settings and Help; the capsule at the top picks a server; the big round button connects. The partial English translation still covers only part of the window.

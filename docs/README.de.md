@@ -16,6 +16,6 @@ Vorabversionen und SHA-256-Prüfsummen stehen unter [Releases](https://github.co
 
 Desktop bietet TCP-Strategien und experimentelles SOCKS-UDP für IPv4; mobil gibt es nur TCP CONNECT und optionale Aufteilung der ersten Sendung. DNS verwendet den System-Resolver. Andere lokale Apps können den Proxy ohne Anmeldung nutzen. Nicht als Datenschutz- oder Sicherheitswerkzeug verstehen; HTTPS verwenden. Keine Methode garantiert eine Umgehung.
 
-## Twigs und Sprachen
+## Oberfläche
 
-Desktop enthält das Haustier Twigs und optionalen Chat mit lokalem Ollama; Beobachtung ist standardmäßig aus und jede Proxy-Steuerung muss bestätigt werden. Die englische Desktop-Oberfläche ist unvollständig, einige Hinweise sind auf Russisch. Mobil gibt es eine kleine Offline-Vorschau zum Füttern, Streicheln und Spielen; Reaktionen werden beim Schließen zurückgesetzt, vollständige Pflege und Chat fehlen noch. Die mobile Oberfläche ist auf Deutsch, Englisch, Russisch, Spanisch, Ukrainisch und Polnisch verfügbar; andere Sprachen verwenden Englisch. Dies ist eine Kurzanleitung; die ausführliche Dokumentation ist derzeit auf [Russisch](../README.md).
+Seit 0.4.0 ist die Desktop-Oberfläche eine Webseite (HTML/CSS/JS) in einem System-WebView; die Python-Engine liefert sie ausschließlich über die lokale Adresse 127.0.0.1. Das Haustier ist entfernt. Die linke Leiste enthält Start, Server, Einstellungen und Hilfe; die Kapsel oben wählt einen Server, der große runde Knopf verbindet.

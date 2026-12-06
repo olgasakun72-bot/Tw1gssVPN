@@ -16,6 +16,6 @@ Las versiones preliminares y sus sumas SHA-256 están en [Releases](https://gith
 
 Escritorio incluye estrategias TCP y SOCKS UDP IPv4 experimental; móvil solo admite TCP CONNECT y división opcional del primer envío. El DNS lo resuelve el sistema. Otras aplicaciones locales pueden usar el proxy sin autenticación. No es una herramienta de privacidad o seguridad; usa HTTPS. No se garantiza ningún bypass.
 
-## Twigs e idiomas
+## Interfaz
 
-Escritorio incluye la mascota Twigs y chat opcional mediante Ollama local; la observación está desactivada por defecto y controlar el proxy requiere confirmación. El inglés de escritorio es parcial y algunos avisos siguen en ruso. En móvil hay una pequeña prueba sin conexión para alimentar, acariciar y jugar; las reacciones se reinician al cerrar y el cuidado completo y el chat aún no están disponibles. La interfaz móvil está en español, inglés, ruso, ucraniano, alemán y polaco; otros idiomas usan inglés. Esta es una guía resumida; la documentación detallada está en [ruso](../README.md).
+Desde 0.4.0 la interfaz de escritorio es una página web (HTML/CSS/JS) dentro de un WebView del sistema; el motor de Python la sirve solo en la dirección local 127.0.0.1. La mascota ya no existe. El panel izquierdo tiene Inicio, Servidores, Ajustes y Ayuda; la cápsula superior elige el servidor y el botón redondo grande conecta.
