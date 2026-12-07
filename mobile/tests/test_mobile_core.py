@@ -1,13 +1,13 @@
 """Native mobile SOCKS core: real loopback TCP/TLS, no external services."""
 import ctypes
 import http.server
-import os
 import shutil
 import socket
 import ssl
 import subprocess
 import sys
 import tempfile
+import select
 import threading
 import time
 import unittest
@@ -44,6 +44,85 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class SocksRelay:
+    """Tiny SOCKS5 relay used to prove the chosen server carries the traffic."""
+
+    def __init__(self):
+        self.requests = 0
+        self.socket = socket.socket()
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.socket.bind(('127.0.0.1', 0))
+        self.socket.listen(4)
+        self.port = self.socket.getsockname()[1]
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _exact(self, sock, size):
+        data = b''
+        while len(data) < size:
+            chunk = sock.recv(size - len(data))
+            if not chunk:
+                raise EOFError()
+            data += chunk
+        return data
+
+    def _serve(self):
+        while not self.stopped.is_set():
+            try:
+                client, _ = self.socket.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    def _handle(self, client):
+        with client:
+            try:
+                head = self._exact(client, 2)
+                self._exact(client, head[1])
+                client.sendall(b'\x05\x00')
+                request = self._exact(client, 4)
+                if request[3] == 1:
+                    host = socket.inet_ntoa(self._exact(client, 4))
+                elif request[3] == 4:
+                    host = socket.inet_ntop(socket.AF_INET6, self._exact(client, 16))
+                else:
+                    host = self._exact(client, self._exact(client, 1)[0]).decode()
+                port = int.from_bytes(self._exact(client, 2), 'big')
+                with socket.create_connection((host, port), timeout=5) as remote:
+                    self.requests += 1
+                    client.sendall(b'\x05\x00\x00\x01' + b'\x00' * 6)
+                    self._pump(client, remote)
+            except (OSError, EOFError):
+                return
+
+    @staticmethod
+    def _pump(client, remote):
+        sockets_ = [client, remote]
+        while True:
+            readable, _, _ = select.select(sockets_, [], [], 10)
+            if not readable:
+                return
+            for source in readable:
+                data = source.recv(65536)
+                if not data:
+                    return
+                (remote if source is client else client).sendall(data)
+
+    def close(self):
+        self.stopped.set()
+        try:
+            self.socket.close()
+        except OSError:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
 @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
 class MobileCoreTests(unittest.TestCase):
     @classmethod
@@ -57,6 +136,10 @@ class MobileCoreTests(unittest.TestCase):
         cls.lib.tw_proxy_start.argtypes = [ctypes.c_int, ctypes.c_int]
         cls.lib.tw_proxy_start.restype = ctypes.c_int
         cls.lib.tw_proxy_running.restype = ctypes.c_int
+        cls.lib.tw_proxy_start_ex.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        cls.lib.tw_proxy_start_ex.restype = ctypes.c_int
+        cls.lib.tw_proxy_bytes_sent.restype = ctypes.c_ulonglong
+        cls.lib.tw_proxy_bytes_received.restype = ctypes.c_ulonglong
         cls.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(str(ROOT / 'tests/fixtures/localhost-cert.pem'), str(ROOT / 'tests/fixtures/localhost-key.pem'))
@@ -95,6 +178,55 @@ class MobileCoreTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.lib.tw_proxy_stop()
             time.sleep(.05)
+
+    def test_counters_measure_relayed_bytes_only(self):
+        """The Speed cell needs byte totals; nothing else is recorded."""
+        port = free_port()
+        self.assertEqual(self.lib.tw_proxy_start(port, 0), 0)
+        self.assertEqual(self.lib.tw_proxy_bytes_sent(), 0)
+        self.assertEqual(self.lib.tw_proxy_bytes_received(), 0)
+        with socket.create_connection(('127.0.0.1', port), timeout=5) as client:
+            client.sendall(b'\x05\x01\x00')
+            self.assertEqual(read_exact(client, 2), b'\x05\x00')
+            target = self.server.server_port
+            client.sendall(bytes([5, 1, 0, 1, 127, 0, 0, 1, target >> 8, target & 0xFF]))
+            self.assertEqual(read_exact(client, 10)[1], 0)
+            context = ssl.create_default_context(cafile=str(ROOT / 'tests/fixtures/localhost-cert.pem'))
+            with context.wrap_socket(client, server_hostname='localhost') as secure:
+                request = b'GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'
+                secure.sendall(request)
+                self.assertTrue(secure.recv(64))
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and self.lib.tw_proxy_bytes_received() == 0:
+                time.sleep(.02)
+            self.assertGreaterEqual(self.lib.tw_proxy_bytes_sent(), len(request))
+            self.assertGreater(self.lib.tw_proxy_bytes_received(), 0)
+        self.lib.tw_proxy_stop()
+        self.assertEqual(self.lib.tw_proxy_bytes_sent(), 0)
+        self.assertEqual(self.lib.tw_proxy_bytes_received(), 0)
+
+    def test_chosen_relay_is_used_as_the_only_hop(self):
+        """A picked server must actually carry the traffic, not just be listed."""
+        with SocksRelay() as relay:
+            port = free_port()
+            self.assertEqual(self.lib.tw_proxy_start_ex(port, 0, b'127.0.0.1', relay.port), 0)
+            context = ssl.create_default_context(cafile=str(ROOT / 'tests/fixtures/localhost-cert.pem'))
+            with patch('proxy_check.ssl.create_default_context', return_value=context):
+                status, _ = check_https(f'https://localhost:{self.server.server_port}/', proxy_port=port)
+            self.assertEqual(status, 200)
+            self.assertEqual(relay.requests, 1, 'the relay must see exactly one CONNECT')
+            self.lib.tw_proxy_stop()
+
+    def test_unreachable_relay_reports_failure(self):
+        port = free_port()
+        dead = free_port()
+        self.assertEqual(self.lib.tw_proxy_start_ex(port, 0, b'127.0.0.1', dead), 0)
+        with socket.create_connection(('127.0.0.1', port), timeout=5) as client:
+            client.sendall(b'\x05\x01\x00')
+            self.assertEqual(read_exact(client, 2), b'\x05\x00')
+            client.sendall(bytes([5, 1, 0, 1, 127, 0, 0, 1, 0x1F, 0x90]))
+            self.assertEqual(read_exact(client, 10)[1], 4)
+        self.lib.tw_proxy_stop()
 
     def test_rejects_unsupported_commands_and_auth(self):
         port = free_port()

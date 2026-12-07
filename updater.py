@@ -22,6 +22,9 @@ TIMEOUT = 20
 CHUNK = 65536
 MAX_DOWNLOAD = 400 * 1024 * 1024
 FALLBACK_VERSION = '0.0.6'
+# Releases before this build are PC only. A phone build must ignore them, or it
+# would offer to download an .exe it cannot install.
+FIRST_MOBILE_VERSION = '0.5.1'
 
 # Asset naming produced by .github/workflows/versioned-release.yml.
 ASSETS = {
@@ -120,9 +123,15 @@ def latest_release(fetch=None, prereleases=True):
     }
 
 
-def check_for_update(current=None, fetch=None):
-    """Return the newest release when it is newer than ``current``."""
+def check_for_update(current=None, fetch=None, mobile=False):
+    """Return the newest release when it is newer than ``current``.
+
+    ``mobile=True`` ignores releases published before the first phone build, so a
+    phone never offers a desktop installer as its own update.
+    """
     release = latest_release(fetch)
+    if mobile and not is_newer(release['version'], FIRST_MOBILE_VERSION):
+        return None
     version = current or current_version()
     if not is_newer(release['version'], version):
         return None

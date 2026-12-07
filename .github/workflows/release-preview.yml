@@ -17,8 +17,13 @@ permissions:
 
 jobs:
   build:
-    # Explicit opt-in: ordinary pushes do not publish releases.
-    if: inputs.bundle_only || github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[publish-preview]') || startsWith(github.event.head_commit.message, '[publish-mobile-preview]')
+    # Explicit opt-in: ordinary pushes do not publish releases. A [publish-mobile]
+    # commit publishes phone files only (see mobile-release.yml).
+    if: |
+      inputs.bundle_only ||
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.event.head_commit.message, '[publish-preview]') ||
+      startsWith(github.event.head_commit.message, '[publish-mobile-preview]')
     strategy:
       fail-fast: false
       matrix:

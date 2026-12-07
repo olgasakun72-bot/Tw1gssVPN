@@ -48,7 +48,10 @@ public final class ProxyService extends Service {
         startForeground(1, notification());
         if (!NativeProxy.isRunning()) {
             int port = intent.getIntExtra("port", 0);
-            int result = NativeProxy.start(port, intent.getBooleanExtra("split", false));
+            String relayHost = intent.getStringExtra("relay_host");
+            int relayPort = intent.getIntExtra("relay_port", 0);
+            int result = NativeProxy.startWithRelay(port, intent.getBooleanExtra("split", false),
+                    relayHost == null ? "" : relayHost, relayPort);
             lastError = result;
             activePort = result == 0 ? port : 0;
             if (result != 0) {

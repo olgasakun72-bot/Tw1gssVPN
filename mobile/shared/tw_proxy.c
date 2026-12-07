@@ -32,9 +32,21 @@ typedef struct Client {
     struct Client *next;
 } Client;
 
+typedef struct Upstream {
+    char host[256];
+    int port;
+} Upstream;
+
+static Upstream upstream_snapshot(void);
+
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t clients_drained = PTHREAD_COND_INITIALIZER;
 static int running = 0, split_profile = 0, listener = -1, client_count = 0;
+/* Optional upstream relay: when set, every target is reached through it. */
+static char upstream_host[256] = "";
+static int upstream_port = 0;
+/* Traffic counters only: no destinations and no content are recorded. */
+static unsigned long long bytes_local = 0, bytes_remote = 0;
 static pthread_t accept_thread;
 static Client *clients = NULL;
 
@@ -127,6 +139,101 @@ static int connect_target(Client *client, const char *host, int port) {
     return fd;
 }
 
+static Upstream upstream_snapshot(void) {
+    Upstream copy;
+    pthread_mutex_lock(&lock);
+    memcpy(copy.host, upstream_host, sizeof(copy.host));
+    copy.port = upstream_port;
+    pthread_mutex_unlock(&lock);
+    return copy;
+}
+
+/* Open a TCP connection to one host:port, honouring the stop flag. */
+static int tcp_connect(const char *host, int port) {
+    struct addrinfo hints, *results = NULL, *ai;
+    char service[6];
+    int fd = -1;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_family = AF_UNSPEC;
+    snprintf(service, sizeof(service), "%d", port);
+    if (getaddrinfo(host, service, &hints, &results) != 0) return -1;
+    for (ai = results; ai && is_running(); ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0) continue;
+        socket_options(fd);
+        int one = 1;
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) { close(fd); fd = -1; continue; }
+        int rc = connect(fd, ai->ai_addr, ai->ai_addrlen);
+        if (rc < 0 && errno == EINPROGRESS) {
+            struct pollfd p = {fd, POLLOUT, 0};
+            int waited = 0;
+            rc = -1;
+            while (is_running() && waited < TW_CONNECT_MS) {
+                int n = poll(&p, 1, 200); waited += 200;
+                if (n < 0 && errno == EINTR) continue;
+                if (n < 0) break;
+                if (n > 0) {
+                    int error = 0; socklen_t len = sizeof(error);
+                    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) == 0 && !error) rc = 0;
+                    break;
+                }
+            }
+        }
+        if (rc == 0 && is_running() && fcntl(fd, F_SETFL, flags) == 0) break;
+        close(fd); fd = -1;
+    }
+    freeaddrinfo(results);
+    return fd;
+}
+
+/* Ask an upstream SOCKS5 relay to reach host:port (no authentication). */
+static int open_via_upstream(const char *host, int port, Upstream upstream) {
+    int fd = tcp_connect(upstream.host, upstream.port);
+    if (fd < 0) return -1;
+    unsigned char greeting[3] = {5, 1, 0};
+    unsigned char answer[2];
+    if (send_all(fd, greeting, sizeof(greeting)) || receive_exact(fd, answer, 2) ||
+        answer[0] != 5 || answer[1] != 0) { close(fd); return -1; }
+    unsigned char request[262];
+    size_t length = 0;
+    request[length++] = 5;      /* version */
+    request[length++] = 1;      /* CONNECT */
+    request[length++] = 0;      /* reserved */
+    unsigned char ip[16];
+    size_t host_length = strlen(host);
+    if (inet_pton(AF_INET, host, ip) == 1) {
+        request[length++] = 1;
+        memcpy(request + length, ip, 4); length += 4;
+    } else if (inet_pton(AF_INET6, host, ip) == 1) {
+        request[length++] = 4;
+        memcpy(request + length, ip, 16); length += 16;
+    } else {
+        if (!host_length || host_length > 255) { close(fd); return -1; }
+        request[length++] = 3;
+        request[length++] = (unsigned char)host_length;
+        memcpy(request + length, host, host_length); length += host_length;
+    }
+    request[length++] = (unsigned char)(port >> 8);
+    request[length++] = (unsigned char)(port & 0xFF);
+    if (send_all(fd, request, length)) { close(fd); return -1; }
+    unsigned char head[4];
+    if (receive_exact(fd, head, 4) || head[0] != 5 || head[1] != 0) { close(fd); return -1; }
+    size_t skip = 0;
+    if (head[3] == 1) skip = 4 + 2;
+    else if (head[3] == 4) skip = 16 + 2;
+    else if (head[3] == 3) {
+        unsigned char n;
+        if (receive_exact(fd, &n, 1)) { close(fd); return -1; }
+        skip = (size_t)n + 2;
+    } else { close(fd); return -1; }
+    unsigned char discard[262];
+    if (skip && receive_exact(fd, discard, skip)) { close(fd); return -1; }
+    return fd;
+}
+
 static int handshake(Client *client) {
     unsigned char h[4], methods[255], portbytes[2];
     char host[256];
@@ -152,8 +259,12 @@ static int handshake(Client *client) {
     if (receive_exact(client->local, portbytes, 2)) return -1;
     int port = ((int)portbytes[0] << 8) | portbytes[1];
     if (!port) { reply(client->local, 1); return -1; }
-    int remote = connect_target(client, host, port);
+    Upstream upstream = upstream_snapshot();
+    int remote = upstream.port > 0
+        ? open_via_upstream(host, port, upstream)
+        : connect_target(client, host, port);
     if (remote < 0) { reply(client->local, 4); return -1; }
+    pthread_mutex_lock(&lock); client->remote = remote; pthread_mutex_unlock(&lock);
     reply(client->local, 0);
     return 0;
 }
@@ -173,6 +284,15 @@ static void relay(Client *client) {
             if (got < 0 && errno == EINTR) continue;
             if (got <= 0) { open_read[i] = 0; fds[i].fd = -1; shutdown(i ? client->local : client->remote, SHUT_WR); continue; }
             int destination = i ? client->local : client->remote;
+            if (i == 0) {
+                pthread_mutex_lock(&lock);
+                bytes_local += (unsigned long long)got;
+                pthread_mutex_unlock(&lock);
+            } else {
+                pthread_mutex_lock(&lock);
+                bytes_remote += (unsigned long long)got;
+                pthread_mutex_unlock(&lock);
+            }
             if (i == 0 && first && client->split && got > 1) {
                 if (send_all(destination, data, 1)) return;
                 struct timespec pause = {0, 10000000}; nanosleep(&pause, NULL);
@@ -227,6 +347,23 @@ static void *accept_loop(void *unused) {
     return NULL;
 }
 
+int tw_proxy_start_ex(int port, int tcp_split, const char *relay_host, int relay_port) {
+    int result = tw_proxy_start(port, tcp_split);
+    if (result != 0) return result;
+    pthread_mutex_lock(&lock);
+    if (relay_host && relay_host[0] && strlen(relay_host) < sizeof(upstream_host) &&
+        relay_port >= 1 && relay_port <= 65535) {
+        strncpy(upstream_host, relay_host, sizeof(upstream_host) - 1);
+        upstream_host[sizeof(upstream_host) - 1] = 0;
+        upstream_port = relay_port;
+    } else {
+        upstream_host[0] = 0;
+        upstream_port = 0;
+    }
+    pthread_mutex_unlock(&lock);
+    return 0;
+}
+
 int tw_proxy_start(int port, int tcp_split) {
     if (port < 1 || port > 65535 || (tcp_split != 0 && tcp_split != 1)) return EINVAL;
     pthread_mutex_lock(&lock);
@@ -244,6 +381,7 @@ int tw_proxy_start(int port, int tcp_split) {
         int err = errno; close(fd); pthread_mutex_unlock(&lock); return err;
     }
     listener = fd; split_profile = tcp_split; running = 1;
+    bytes_local = 0; bytes_remote = 0;
     int err = pthread_create(&accept_thread, NULL, accept_loop, NULL);
     if (err) { running = 0; listener = -1; close(fd); pthread_mutex_unlock(&lock); return err; }
     pthread_mutex_unlock(&lock);
@@ -268,8 +406,22 @@ void tw_proxy_stop(void) {
     deadline.tv_sec += 1;
     while (client_count && pthread_cond_timedwait(&clients_drained, &lock, &deadline) == 0) { }
     listener = -1;
+    bytes_local = 0; bytes_remote = 0;
+    upstream_host[0] = 0; upstream_port = 0;
     close(fd);
     pthread_mutex_unlock(&lock);
 }
 
 int tw_proxy_running(void) { return is_running(); }
+
+unsigned long long tw_proxy_bytes_sent(void) {
+    unsigned long long value;
+    pthread_mutex_lock(&lock); value = bytes_local; pthread_mutex_unlock(&lock);
+    return value;
+}
+
+unsigned long long tw_proxy_bytes_received(void) {
+    unsigned long long value;
+    pthread_mutex_lock(&lock); value = bytes_remote; pthread_mutex_unlock(&lock);
+    return value;
+}

@@ -455,10 +455,24 @@ class UiFilesTest(unittest.TestCase):
                 app.close()
         self.assertGreaterEqual(len(rows), 50)
 
+    def test_phone_release_is_separate_from_desktop(self):
+        """[publish-mobile] must never trigger a desktop release."""
+        desktop = (self.root / '.github' / 'workflows' / 'versioned-release.yml').read_text(encoding='utf-8')
+        trigger = desktop.split('jobs:', 1)[1]
+        condition = trigger.split('permissions:', 1)[0]
+        # Comments may mention the phone trigger; the condition itself may not.
+        code = '\n'.join(line for line in condition.splitlines()
+                         if not line.strip().startswith('#'))
+        self.assertNotIn('[publish-mobile]', code)
+        self.assertIn('[publish-version]', code)
+        phone = (self.root / '.github' / 'workflows' / 'mobile-release.yml').read_text(encoding='utf-8')
+        self.assertIn('[publish-mobile]', phone)
+
     def test_design_document_exists(self):
         text = (self.root / 'docs' / 'ARCHITECTURE.md').read_text(encoding='utf-8')
         for heading in ('## 1. Цели и границы', '## 2. Слои', '## 3. Интерфейс',
-                        '## 4. Ядро', '## 5. Бюджет трафика', '## 6. Расширение'):
+                        '## 4. Ядро', '## 5. Бюджет трафика', '## 6. Телефонный клиент',
+                        '## 7. Расширение'):
             self.assertIn(heading, text)
         readme = (self.root / 'README.md').read_text(encoding='utf-8')
         self.assertIn('docs/ARCHITECTURE.md', readme)

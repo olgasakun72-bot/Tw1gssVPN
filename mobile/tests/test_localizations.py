@@ -47,7 +47,8 @@ class LocalizationTests(unittest.TestCase):
                         self.assertEqual(value.count(placeholder), base[key].count(placeholder), (language, key))
 
     def test_platform_key_parity(self):
-        android_keys = set(android_strings('en')) - {'app_name'}
+        # Android names the app and its subtitle separately; iOS has one title.
+        android_keys = set(android_strings('en')) - {'app_name', 'mobile_subtitle'}
         ios_keys = set(ios_strings('en')) - {'title'}
         self.assertEqual(android_keys, ios_keys)
 

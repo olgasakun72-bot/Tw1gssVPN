@@ -2,9 +2,11 @@
     <item name="port_entry" type="id" />
     <item name="proxy_toggle" type="id" />
     <item name="proxy_status" type="id" />
-    <item name="pet_feed" type="id" />
-    <item name="pet_pet" type="id" />
-    <item name="pet_play" type="id" />
-    <item name="pet_reaction" type="id" />
     <item name="proxy_copy" type="id" />
+    <item name="capsule_region" type="id" />
+    <item name="capsule_time" type="id" />
+    <item name="capsule_speed" type="id" />
+    <item name="servers_search" type="id" />
+    <item name="servers_ping" type="id" />
+    <item name="proxy_choose" type="id" />
 </resources>

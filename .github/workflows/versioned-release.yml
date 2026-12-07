@@ -4,16 +4,27 @@ on:
   push:
   # Re-running a release is a manual action; jobs below accept both triggers.
   workflow_dispatch:
+    inputs:
+      bundle_only:
+        description: 'Build desktop files without publishing'
+        type: boolean
+        default: false
+      publish:
+        description: 'Publish the desktop release'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
-  # PC only for now: Windows, Linux and macOS. The Android/iOS previews stay in
-  # the repository and are still built by hand through the Mobile previews
-  # workflow, but they are not part of a numbered release yet.
+  # PC builds (Windows, Linux, macOS). A commit that publishes the phone build
+  # ([publish-mobile]) must not also publish desktop files: that release is
+  # phone-only by design.
   desktop:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[publish-version]')
+    if: |
+      startsWith(github.event.head_commit.message, '[publish-version]') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish)
     permissions:
       contents: write
     uses: ./.github/workflows/release-preview.yml

@@ -76,6 +76,17 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(release['version'], '0.0.6')
         self.assertNotIn('Tw1gss-Setup-0.0.5.exe', release['files'])
 
+    def test_mobile_ignores_desktop_only_releases(self):
+        """A phone build must never be offered a Windows installer."""
+        self.assertIsNone(updater.check_for_update('0.0.1', fetch=lambda url: self.payload,
+                                                   mobile=True))
+        phone = [{'tag_name': 'v0.5.2', 'draft': False, 'prerelease': True, 'html_url': 'z',
+                  'assets': [{'name': 'Tw1gss-Android.apk', 'browser_download_url': 'https://4',
+                              'size': 4}]}]
+        release = updater.check_for_update('0.5.1', fetch=lambda url: phone, mobile=True)
+        self.assertEqual(release['version'], '0.5.2')
+        self.assertIsNone(updater.check_for_update('0.5.2', fetch=lambda url: phone, mobile=True))
+
     def test_check_for_update_returns_none_when_current(self):
         self.assertIsNone(updater.check_for_update('0.0.6', fetch=lambda url: self.payload))
         release = updater.check_for_update('0.0.5', fetch=lambda url: self.payload)

@@ -90,18 +90,28 @@ public final class NativeProxyTest {
         }
     }
 
-    @Test public void twigsButtonsShowOfflineReactions() {
+    @Test public void capsuleShowsRegionTimeAndSpeed() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> {
-                int[] buttons = {R.id.pet_feed, R.id.pet_pet, R.id.pet_play};
-                int[] reactions = {R.string.pet_fed, R.string.pet_petted, R.string.pet_played};
-                TextView label = activity.findViewById(R.id.pet_reaction);
-                for (int i = 0; i < buttons.length; i++) {
-                    ((Button) activity.findViewById(buttons[i])).performClick();
-                    assertEquals(activity.getString(reactions[i]), label.getText().toString());
-                }
+                TextView region = activity.findViewById(R.id.capsule_region);
+                TextView time = activity.findViewById(R.id.capsule_time);
+                TextView speed = activity.findViewById(R.id.capsule_speed);
+                assertNotNull("capsule must show the region", region);
+                assertNotNull("capsule must show the time", time);
+                assertNotNull("capsule must show the speed", speed);
+                assertTrue(time.getText().toString().matches("\\d{2}:\\d{2}:\\d{2}"));
+                assertTrue(speed.getText().toString().length() > 0);
             });
         }
+    }
+
+    @Test public void bundledCatalogueIsNeverEmpty() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        java.lang.reflect.Method load = Class.forName("com.tw1gss.mobile.Catalogue")
+                .getDeclaredMethod("load", Context.class);
+        load.setAccessible(true);
+        java.util.List<?> servers = (java.util.List<?>) load.invoke(null, context);
+        assertTrue("our servers must ship inside the APK", servers.size() >= 50);
     }
 
     @Test public void forwardsLocalSocksTcp() throws Exception {

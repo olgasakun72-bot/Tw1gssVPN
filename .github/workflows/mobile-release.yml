@@ -1,0 +1,152 @@
+name: Publish mobile release
+
+# Phone-only release: a signed-with-a-debug-key APK for Android and a Swift
+# package build for the iOS Simulator. No desktop files are attached here.
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish (defaults to VERSION)'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    # Cheap gate: the shared C core and the localisation keys must pass first.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[publish-mobile]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s mobile/tests -v
+
+  android:
+    needs: [core]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build Android APK
+        working-directory: mobile/android
+        run: bash ../ci/run_with_annotations.sh gradle --no-daemon :app:assembleDebug
+      - name: Check the APK contains our catalogue
+        working-directory: mobile/android
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$apk"
+          unzip -l "$apk" | grep -q 'assets/servers.json'
+          unzip -p "$apk" assets/servers.json | python3 -c 'import json,sys; rows=json.load(sys.stdin); assert len(rows) >= 50, len(rows); print("catalogue rows:", len(rows))'
+          cp "$apk" "$GITHUB_WORKSPACE/Tw1gss-Android.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-android
+          path: Tw1gss-Android.apk
+          if-no-files-found: error
+
+  ios:
+    needs: [core]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test native core on macOS
+        run: bash mobile/ci/run_with_annotations.sh python -m unittest discover -s mobile/tests -v
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build iOS Simulator app
+        working-directory: mobile/ios
+        run: |
+          xcodegen generate
+          bash ../ci/run_with_annotations.sh xcodebuild -quiet -project Tw1gssMobile.xcodeproj -scheme Tw1gssMobile -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -configuration Release -derivedDataPath DerivedData ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+      - name: Package Simulator app
+        working-directory: mobile/ios
+        run: |
+          cd DerivedData/Build/Products/Release-iphonesimulator
+          zip -qry "$GITHUB_WORKSPACE/Tw1gss-iOS-Simulator.zip" Tw1gssMobile.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-ios
+          path: Tw1gss-iOS-Simulator.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-android
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-ios
+          path: release
+      - name: Publish phone-only release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-$(tr -d '\n\r' < VERSION)}"
+          version="${version#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid version $version" >&2; exit 1; }
+          tag="v$version-mobile"
+          zip -qry release/Tw1gss-mobile-documentation.zip README.md RELEASE_NOTES.md docs/ARCHITECTURE.md mobile/README.md 2>/dev/null || \
+            zip -qry release/Tw1gss-mobile-documentation.zip README.md RELEASE_NOTES.md docs/ARCHITECTURE.md
+          cd release
+          test -f Tw1gss-Android.apk
+          test -f Tw1gss-iOS-Simulator.zip
+          sha256sum Tw1gss* > SHA256SUMS.txt
+          cat > notes.md <<NOTES
+          ## Tw1gss DPI · версия для телефонов ${version}
+
+          Этот выпуск — **только для телефонов**. Файлов для Windows, Linux и macOS здесь нет.
+
+          | Файл | Что это |
+          | --- | --- |
+          | \`Tw1gss-Android.apk\` | Приложение для Android 8 и новее. Ставится вручную: разрешите установку из источника и откройте файл. Подпись отладочная — это тестовая сборка, а не магазин приложений. |
+          | \`Tw1gss-iOS-Simulator.zip\` | Сборка для симулятора iOS на Apple Silicon. Это не IPA: на iPhone напрямую не устанавливается. |
+          | \`Tw1gss-mobile-documentation.zip\` | README, заметки о выпуске и проектирование. |
+          | \`SHA256SUMS.txt\` | Контрольные суммы файлов. |
+
+          ### Что внутри
+
+          - Капсула **Регион · Время · Скорость** сверху, как на компьютере, и одна круглая кнопка подключения.
+          - Четыре экрана: **Главная · Серверы · Настройки · Помощь** в нижней панели.
+          - **Наш каталог из 83 регионов вшит в приложение** — список на месте с первого запуска и без интернета. Задержка измеряется одним TCP-запросом по кнопке «Проверить задержку».
+          - Выбранный сервер **действительно используется**: прокси соединяется через него по SOCKS5.
+          - Языки: русский, английский, украинский, немецкий, испанский, польский.
+
+          ### Чего тут нет
+
+          Системного VPN нет: другие приложения не перенаправляются автоматически, нужна ручная настройка SOCKS5 на \`127.0.0.1\` и выбранный порт. Нет UDP и разделения TLS-записей, нет питомца Твигс. У локального прокси нет пароля, IP-адрес не скрывается. На iOS прокси останавливается в фоне, и сборка предназначена для симулятора.
+
+          **Только ПК:** [выпуск ${version} для компьютеров](https://github.com/${GH_REPO}/releases/tag/v${version}).
+          NOTES
+          # The desktop release may not exist yet (it is published separately).
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" Tw1gss* --clobber
+            gh release edit "$tag" --title "Tw1gss DPI ${version} · телефоны" --notes-file notes.md
+          else
+            gh release create "$tag" --target "$SOURCE_SHA" --prerelease \
+              --title "Tw1gss DPI ${version} · телефоны" --notes-file notes.md \
+              Tw1gss* SHA256SUMS.txt
+          fi
