@@ -314,8 +314,8 @@
     var power = $("power");
     power.classList.toggle("is-on", on);
     power.classList.toggle("is-busy", busy);
-    power.disabled = busy;
-    $("power-label").textContent = on ? "Подключено" : (busy ? "Подключаемся" : "Подключиться");
+    power.disabled = false;   // a second press while connecting cancels it
+    $("power-label").textContent = on ? "Подключено" : (busy ? "Отменить" : "Подключиться");
     $("power-sub").textContent = "SOCKS5 · " + state.port;
 
     var island = $("island");

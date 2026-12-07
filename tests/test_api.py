@@ -193,6 +193,18 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self._wait_status({'off'})
 
+    def test_toggle_cancels_a_pending_connection(self):
+        """Pressing the button while it says "connecting" must cancel, not hang."""
+        with temp_store():
+            engine = tw1gss.Engine()
+            engine.start()
+            self.assertTrue(engine.pending_proxy is not None or engine.ready)
+            engine.stop()
+            self.assertIsNone(engine.proxy)
+            self.assertIsNone(engine.pending_proxy)
+            self.assertFalse(engine.ready)
+            engine.stop()                                # idempotent
+
     def test_check_requires_connection(self):
         self.call('/api/disconnect', 'POST', {})
         status, payload = self.call('/api/check', 'POST', {})

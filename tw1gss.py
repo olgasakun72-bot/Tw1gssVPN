@@ -507,18 +507,26 @@ class Engine:
     def stop(self):
         with self.lock:
             proxy, self.proxy = self.proxy, None
+            pending, self.pending_proxy = self.pending_proxy, None
             self.ready = False
             self.active_port = None
             self.connected_at = None
             self.speed_value = 0.0
             self._last_counters = None
             self.generation += 1
-        if proxy:
-            proxy.stop()
+        # A pending connection is cancelled too: pressing the button again while
+        # the app says "Подключаемся" must actually stop it, not be ignored.
+        for item in (proxy, pending):
+            if item is not None:
+                try:
+                    item.stop()
+                except OSError:
+                    pass
         return {'stopped': True}
 
     def toggle(self):
-        return self.stop() if (self.ready or self.proxy) else self.start()
+        busy = self.ready or self.proxy is not None or self.pending_proxy is not None
+        return self.stop() if busy else self.start()
 
     def tick(self):
         """One-second housekeeping: speed, uptime, dead proxies, dead updates."""

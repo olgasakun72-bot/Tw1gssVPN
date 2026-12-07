@@ -245,8 +245,11 @@ class ProxyServer:
                 self.loop.call_soon_threadsafe(self.stop_event.set)
             except RuntimeError:
                 pass
-        if self.thread and self.thread is not threading.current_thread():
-            self.thread.join(timeout=3)
+        thread = self.thread
+        # The thread may not have been started yet when a connection is
+        # cancelled immediately; joining that would raise, so skip it.
+        if thread and thread is not threading.current_thread() and thread.ident is not None:
+            thread.join(timeout=3)
 
     def is_alive(self):
         return bool(self.thread and self.thread.is_alive())
