@@ -1,9 +1,11 @@
 """HTTP interface tests: the web UI talks to ``tw1gss.App`` over loopback only."""
+import contextlib
 import json
 import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -14,7 +16,22 @@ from unittest.mock import patch
 import tw1gss
 import servers as servers_module
 
+server_catalog = servers_module        # the app's alias for the same module
+
 HEADERS = {'X-Tw1gss': '1', 'Content-Type': 'application/json'}
+
+
+@contextlib.contextmanager
+def temp_store():
+    """Isolated settings directory, so an Engine never reads the developer's own."""
+    with tempfile.TemporaryDirectory() as folder:
+        with patch.dict(os.environ, {'APPDATA': folder, 'XDG_CONFIG_HOME': folder}):
+            yield folder
+
+
+def stale_servers(engine, force=False):
+    return [server for server in engine.server_list
+            if force or time.monotonic() - engine.ping_times.get(server.key, 0) > tw1gss.PING_TTL]
 
 
 class ApiTest(unittest.TestCase):
@@ -409,14 +426,88 @@ class UiFilesTest(unittest.TestCase):
         css = (self.root / 'ui' / 'app.css').read_text(encoding='utf-8')
         button = css.split('.power {', 1)[1].split('}', 1)[0]
         self.assertIn('border-radius: 50%', button)
-        self.assertIn('width: 250px', button)
-        self.assertIn('height: 250px', button)
+        self.assertIn('width: 220px', button)
+        self.assertIn('height: 220px', button)
+
+    def test_the_server_list_file_is_served(self):
+        with temp_store():
+            app = tw1gss.App()
+            try:
+                request = urllib.request.Request(app.url.rstrip('/') + '/servers.json',
+                                                 headers={'X-Tw1gss': '1'})
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    self.assertEqual(response.status, 200)
+                    rows = json.loads(response.read().decode('utf-8'))
+            finally:
+                app.close()
+        self.assertGreaterEqual(len(rows), 50)
+
+    def test_design_document_exists(self):
+        text = (self.root / 'docs' / 'ARCHITECTURE.md').read_text(encoding='utf-8')
+        for heading in ('## 1. Цели и границы', '## 2. Слои', '## 3. Интерфейс',
+                        '## 4. Ядро', '## 5. Бюджет трафика', '## 6. Расширение'):
+            self.assertIn(heading, text)
+        readme = (self.root / 'README.md').read_text(encoding='utf-8')
+        self.assertIn('docs/ARCHITECTURE.md', readme)
 
     def test_palette_is_used(self):
         css = (self.root / 'ui' / 'app.css').read_text(encoding='utf-8').lower()
-        for color in ('#10002b', '#240046', '#3c096c', '#7b2cbf', '#9d4edd', '#c77dff', '#e0aaff'):
+        for color in ('#10002b', '#240046', '#3c096c', '#7b2cbf', '#c77dff', '#e0aaff'):
             self.assertIn(color, css)
-        self.assertNotIn('backdrop-filter', css)
+
+    def test_visuals_use_liquid_glass_and_motion(self):
+        """Round 9: glassy layers and smooth animation, still skinnable."""
+        css = (self.root / 'ui' / 'app.css').read_text(encoding='utf-8')
+        for token in ('backdrop-filter: blur', '@keyframes', 'transition:',
+                      'prefers-reduced-motion', 'body.no-motion'):
+            self.assertTrue(token in css, token)
+        self.assertTrue('.glass' in css)
+        html = (self.root / 'ui' / 'index.html').read_text(encoding='utf-8')
+        self.assertTrue('class="island glass"' in html)
+        self.assertTrue('class="dock glass"' in html)
+
+    def test_servers_ship_with_the_app(self):
+        """Our own catalogue must be visible even with no network."""
+        bundled = json.loads((self.root / 'ui' / 'servers.json').read_text(encoding='utf-8'))
+        self.assertGreaterEqual(len(bundled), 50)
+        self.assertEqual(len({row['country'] for row in bundled}), len(bundled),
+                         'one region per country keeps the list honest')
+        for row in bundled:
+            self.assertEqual(row['kind'], 'test')
+            self.assertEqual(row['protocol'], 'socks5')
+            self.assertTrue(1 <= int(row['port']) <= 65535)
+            server_catalog.Server(row)                     # must parse into a server
+
+    def test_no_network_needed_for_the_first_list(self):
+        """Starting with an empty settings file still yields servers, offline."""
+        with temp_store():
+            engine = tw1gss.Engine()
+            self.assertGreaterEqual(len(engine.server_list), 50)
+            kinds = {server.extra.get('kind') for server in engine.server_list}
+            self.assertEqual(kinds, {'test'})
+
+    def test_latency_survives_a_restart(self):
+        """Cached pings mean a restart issues no probes at all."""
+        with temp_store():
+            engine = tw1gss.Engine()
+            server = engine.server_list[0]
+            engine.pings[server.key] = 42
+            engine.ping_times[server.key] = time.monotonic()
+            engine._save_pings()
+            fresh = tw1gss.Engine()
+            self.assertEqual(fresh.pings.get(server.key), 42)
+            self.assertFalse(fresh.ping_running)
+            self.assertNotIn(server.key, [s.key for s in stale_servers(fresh)])
+
+    def test_economy_mode_never_probes_by_itself(self):
+        with temp_store():
+            engine = tw1gss.Engine()
+            engine.ui_prefs['eco'] = True
+            engine.pings.clear()
+            engine.ping_times.clear()
+            engine._maybe_reping()
+            self.assertFalse(engine.ping_running)
+            self.assertEqual(engine.pings, {})
 
 
 if __name__ == '__main__':

@@ -35,7 +35,8 @@ import servers as server_catalog
 import twigs_state
 import updater
 from proxy_check import check_https
-from settings import DEFAULT_CATALOG, DEFAULTS, load_settings, parse_port, save_settings
+from settings import (DEFAULT_CATALOG, DEFAULTS, load_settings, parse_port, save_settings,
+                      settings_path)
 from ui_helpers import brave_command, check_error_message, start_error_message
 from whitelist import RELAY, RuleError, WhitelistPolicy
 
@@ -48,6 +49,8 @@ UI_DIR = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) / 'ui'
 WEBVIEW2_GUID = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 WEBVIEW2_KEYS = ('SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\' + WEBVIEW2_GUID,
                  'SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\' + WEBVIEW2_GUID)
+
+BUNDLED_CATALOGUE = UI_DIR / 'servers.json'
 
 WINDOW_TITLE = 'Tw1gss'
 WINDOW_SIZE = (1080, 760)
@@ -153,8 +156,10 @@ class ApiError(Exception):
         self.status = status
 
 
-PING_TIMEOUT = 2.5
+PING_TIMEOUT = 2.0
 PING_WORKERS = 12
+PING_TTL = 300.0          # a cached latency is reused for five minutes
+PING_MAX_AGE = 1800.0     # never probe the whole list more often than this
 
 
 def tcp_ping(host, port, timeout=PING_TIMEOUT):
@@ -198,9 +203,12 @@ class Engine:
         self.download_message = ''
         self.downloading = False
         self.ui_prefs = twigs_state.load()
-        self.pings = {}                 # 'host:port' -> milliseconds or None
+        self.pings = {}                 # 'host:port' -> milliseconds
+        self.ping_times = {}            # 'host:port' -> monotonic measurement time
         self.ping_running = False
         self.ping_round = 0
+        self._load_pings()
+        self.sync_bundled_catalogue()
 
     # -- settings --------------------------------------------------------
     @property
@@ -231,7 +239,7 @@ class Engine:
         save_settings(merged)
         self.settings = load_settings()
         prefs = dict(self.ui_prefs)
-        for key in ('motion', 'quiet'):
+        for key in ('motion', 'quiet', 'eco'):
             if key in (changes or {}) and isinstance(changes[key], bool):
                 prefs[key] = changes[key]
         if prefs != self.ui_prefs:
@@ -317,13 +325,81 @@ class Engine:
         threading.Thread(target=work, name='tw1gss-catalog', daemon=True).start()
         return {'busy': True}
 
+    # -- catalogue -------------------------------------------------------
+    def sync_bundled_catalogue(self):
+        """Merge the catalogue shipped with the app so our servers always exist.
+
+        This is offline and instant, so the list works on the very first launch
+        and in networks where Supabase is unreachable (the usual case for this
+        app). Servers the user added by hand are never touched.
+        """
+        try:
+            rows = json.loads(BUNDLED_CATALOGUE.read_text(encoding='utf-8'))
+        except (OSError, ValueError, UnicodeError):
+            return 0
+        if not isinstance(rows, list):
+            return 0
+        merged = {s.key: s for s in self.server_list if s.extra.get('kind') != 'test'}
+        added = 0
+        for row in rows:
+            try:
+                server = server_catalog.Server({**row, 'kind': 'test', 'enabled': True})
+            except (ValueError, TypeError):
+                continue
+            merged.setdefault(server.key, server)
+            added += 1
+        catalogue = [server_catalog.Server(row) for row in rows
+                     if isinstance(row, dict)]
+        fresh = {s.key: s for s in catalogue}
+        fresh.update({k: v for k, v in merged.items() if k not in fresh})
+        with self.lock:
+            self.server_list = list(fresh.values())
+        return added
+
     # -- latency ---------------------------------------------------------
+    def _pings_path(self):
+        return settings_path().with_name('latency.json')
+
+    def _load_pings(self):
+        """Reuse the previous run's measurements: no network on every start."""
+        try:
+            raw = json.loads(self._pings_path().read_text(encoding='utf-8'))
+        except (OSError, ValueError, UnicodeError):
+            return
+        if not isinstance(raw, dict):
+            return
+        wall = raw.get('wall')
+        if not isinstance(wall, (int, float)):
+            return
+        age = max(0.0, time.time() - wall)
+        for key, value in (raw.get('pings') or {}).items():
+            if not isinstance(key, str) or len(key) > 200:
+                continue
+            if value is not None and not isinstance(value, int):
+                continue
+            self.pings[key] = value
+            self.ping_times[key] = time.monotonic() - age
+
+    def _save_pings(self):
+        payload = {'wall': time.time(),
+                   'pings': {k: v for k, v in self.pings.items() if isinstance(k, str)}}
+        try:
+            path = self._pings_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + '.tmp')
+            tmp.write_text(json.dumps(payload)[:200000], encoding='utf-8')
+            tmp.replace(path)
+        except OSError:
+            pass
+
     def ping_servers(self, force=False):
         """Measure TCP latency for every catalogue server in the background."""
         with self.lock:
             if self.ping_running:
                 return {'busy': True}
-            targets = [(s.key, s.host, s.port) for s in self.server_list]
+            now = time.monotonic()
+            targets = [(s.key, s.host, s.port) for s in self.server_list
+                       if force or now - self.ping_times.get(s.key, 0) > PING_TTL]
             if not targets:
                 return {'busy': False, 'count': 0}
             self.ping_running = True
@@ -333,23 +409,37 @@ class Engine:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=PING_WORKERS) as pool:
                 results = list(pool.map(lambda item: tcp_ping(item[1], item[2]), targets))
+            measured = time.monotonic()
             with self.lock:
                 for (key, _, _), value in zip(targets, results):
                     self.pings[key] = value
+                    self.ping_times[key] = measured
                 self.ping_running = False
+            self._save_pings()
         threading.Thread(target=work, name='tw1gss-ping', daemon=True).start()
         return {'busy': True, 'count': len(targets)}
 
     def _maybe_reping(self):
-        """Keep numbers honest: refresh stale or unreachable entries over time."""
+        """Probe only what is stale — never the whole list in a loop.
+
+        Probing costs one TCP SYN per server, so it happens when a number is old
+        (five minutes) and, for the whole catalogue, at most every fifteen.
+        """
+        if self.ui_prefs.get('eco'):
+            return                      # economical mode: probe only on demand
         with self.lock:
             if self.ping_running or not self.server_list:
                 return
-            missing = [s for s in self.server_list if s.key not in self.pings]
-            if not missing and self.ping_round % 12 == 0:
-                missing = list(self.server_list)
-        if missing:
-            self.ping_servers()
+            now = time.monotonic()
+            stale = [s for s in self.server_list
+                     if now - self.ping_times.get(s.key, 0) > PING_TTL]
+            if not stale:
+                return
+            last_full = self.pings.get('__full__', 0)
+            if len(stale) == len(self.server_list) and now - last_full < PING_MAX_AGE:
+                return
+            self.pings['__full__'] = now
+        self.ping_servers()
 
     # -- proxy -----------------------------------------------------------
     def build_policy_and_chain(self, values):
@@ -555,10 +645,13 @@ class Engine:
                 'settings': self.public_settings(),
                 'motion': self.ui_prefs.get('motion', True),
                 'quiet': self.ui_prefs.get('quiet', False),
+                'eco': self.ui_prefs.get('eco', False),
                 'profiles': list(PROFILES),
                 'presets': {'Авто': 'TCP + TLS', 'Прокси': 'Без обхода'},
                 'languages': i18n.LANGUAGES,
                 'catalog_status': self.catalog_status,
+                'catalog_url': self.catalog_url,
+                'catalog_has_key': 'apikey=' in (self.catalog_url or ''),
                 'catalog_busy': self.catalog_busy,
                 'result': self.result,
                 'checking': self.checking,

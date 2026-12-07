@@ -1,0 +1,749 @@
+[
+ {
+  "name": "Dubai · AE",
+  "country": "AE",
+  "city": "Dubai",
+  "host": "91.73.223.206",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Rosario · AR",
+  "country": "AR",
+  "city": "Rosario",
+  "host": "190.225.152.38",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Vienna · AT",
+  "country": "AT",
+  "city": "Vienna",
+  "host": "194.182.187.78",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Sydney · AU",
+  "country": "AU",
+  "city": "Sydney",
+  "host": "103.248.47.230",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Ucar · AZ",
+  "country": "AZ",
+  "city": "Ucar",
+  "host": "180.149.45.45",
+  "port": 10808,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Novi Travnik · BA",
+  "country": "BA",
+  "city": "Novi Travnik",
+  "host": "185.99.3.100",
+  "port": 995,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Dhaka · BD",
+  "country": "BD",
+  "city": "Dhaka",
+  "host": "202.44.106.141",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Brussels · BE",
+  "country": "BE",
+  "city": "Brussels",
+  "host": "82.180.146.251",
+  "port": 10800,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Sofia · BG",
+  "country": "BG",
+  "city": "Sofia",
+  "host": "178.239.114.171",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Betim · BR",
+  "country": "BR",
+  "city": "Betim",
+  "host": "201.77.169.241",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Minsk · BY",
+  "country": "BY",
+  "city": "Minsk",
+  "host": "185.236.20.175",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Dryden · CA",
+  "country": "CA",
+  "city": "Dryden",
+  "host": "162.254.178.133",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Bern · CH",
+  "country": "CH",
+  "city": "Bern",
+  "host": "2.56.177.213",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Santiago · CL",
+  "country": "CL",
+  "city": "Santiago",
+  "host": "38.7.195.108",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Dalian · CN",
+  "country": "CN",
+  "city": "Dalian",
+  "host": "119.109.102.128",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Prague · CZ",
+  "country": "CZ",
+  "city": "Prague",
+  "host": "78.80.149.106",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Berlin · DE",
+  "country": "DE",
+  "city": "Berlin",
+  "host": "85.215.203.65",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Jõhvi · EE",
+  "country": "EE",
+  "city": "Jõhvi",
+  "host": "46.36.220.243",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Cairo · EG",
+  "country": "EG",
+  "city": "Cairo",
+  "host": "38.60.226.203",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Gijón · ES",
+  "country": "ES",
+  "city": "Gijón",
+  "host": "62.83.33.70",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Lieto · FI",
+  "country": "FI",
+  "city": "Lieto",
+  "host": "46.23.166.161",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Nice · FR",
+  "country": "FR",
+  "city": "Nice",
+  "host": "45.155.170.68",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Leeds · GB",
+  "country": "GB",
+  "city": "Leeds",
+  "host": "92.5.160.32",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Batumi · GE",
+  "country": "GE",
+  "city": "Batumi",
+  "host": "38.255.17.95",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Sainte-Anne · GP",
+  "country": "GP",
+  "city": "Sainte-Anne",
+  "host": "170.233.72.43",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Saronida · GR",
+  "country": "GR",
+  "city": "Saronida",
+  "host": "62.217.77.159",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Tai Po · HK",
+  "country": "HK",
+  "city": "Tai Po",
+  "host": "222.167.211.96",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Siguatepeque · HN",
+  "country": "HN",
+  "city": "Siguatepeque",
+  "host": "45.4.136.106",
+  "port": 10801,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Zagreb · HR",
+  "country": "HR",
+  "city": "Zagreb",
+  "host": "93.123.30.53",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Hatvan · HU",
+  "country": "HU",
+  "city": "Hatvan",
+  "host": "37.221.215.117",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Batu · ID",
+  "country": "ID",
+  "city": "Batu",
+  "host": "103.76.149.140",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Naas · IE",
+  "country": "IE",
+  "city": "Naas",
+  "host": "89.125.147.135",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Tel Aviv · IL",
+  "country": "IL",
+  "city": "Tel Aviv",
+  "host": "45.93.94.227",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Agra · IN",
+  "country": "IN",
+  "city": "Agra",
+  "host": "103.253.208.14",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Mosul · IQ",
+  "country": "IQ",
+  "city": "Mosul",
+  "host": "85.31.41.9",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Arak · IR",
+  "country": "IR",
+  "city": "Arak",
+  "host": "2.179.71.54",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Reykjavik · IS",
+  "country": "IS",
+  "city": "Reykjavik",
+  "host": "109.172.30.195",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Rome · IT",
+  "country": "IT",
+  "city": "Rome",
+  "host": "2.56.124.30",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Tokyo · JP",
+  "country": "JP",
+  "city": "Tokyo",
+  "host": "176.32.70.190",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Nairobi · KE",
+  "country": "KE",
+  "city": "Nairobi",
+  "host": "102.211.145.179",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Phnom Penh · KH",
+  "country": "KH",
+  "city": "Phnom Penh",
+  "host": "202.62.49.65",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Osan · KR",
+  "country": "KR",
+  "city": "Osan",
+  "host": "118.34.200.206",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Aktau · KZ",
+  "country": "KZ",
+  "city": "Aktau",
+  "host": "188.0.153.235",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Colombo · LK",
+  "country": "LK",
+  "city": "Colombo",
+  "host": "77.91.95.9",
+  "port": 10808,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Plungė · LT",
+  "country": "LT",
+  "city": "Plungė",
+  "host": "46.36.74.66",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Luxembourg · LU",
+  "country": "LU",
+  "city": "Luxembourg",
+  "host": "45.74.31.41",
+  "port": 26929,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Riga · LV",
+  "country": "LV",
+  "city": "Riga",
+  "host": "195.135.255.98",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Casablanca · MA",
+  "country": "MA",
+  "city": "Casablanca",
+  "host": "105.159.153.123",
+  "port": 4567,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Monte Carlo · MC",
+  "country": "MC",
+  "city": "Monte Carlo",
+  "host": "109.172.8.142",
+  "port": 666,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Cahul · MD",
+  "country": "MD",
+  "city": "Cahul",
+  "host": "95.65.99.157",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Yangon · MM",
+  "country": "MM",
+  "city": "Yangon",
+  "host": "103.233.207.34",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Oaxaca City · MX",
+  "country": "MX",
+  "city": "Oaxaca City",
+  "host": "187.221.128.217",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Marabu · MY",
+  "country": "MY",
+  "city": "Marabu",
+  "host": "60.51.41.211",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Lagos · NG",
+  "country": "NG",
+  "city": "Lagos",
+  "host": "102.69.146.59",
+  "port": 7080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Meppel · NL",
+  "country": "NL",
+  "city": "Meppel",
+  "host": "217.12.209.4",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Stjordal · NO",
+  "country": "NO",
+  "city": "Stjordal",
+  "host": "84.52.227.36",
+  "port": 9050,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Jāwalākhel · NP",
+  "country": "NP",
+  "city": "Jāwalākhel",
+  "host": "124.41.225.101",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Auckland · NZ",
+  "country": "NZ",
+  "city": "Auckland",
+  "host": "202.74.203.17",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Manila · PH",
+  "country": "PH",
+  "city": "Manila",
+  "host": "8.212.151.166",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Jhang · PK",
+  "country": "PK",
+  "city": "Jhang",
+  "host": "103.178.121.234",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Osiek · PL",
+  "country": "PL",
+  "city": "Osiek",
+  "host": "195.14.112.144",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Hebron · PS",
+  "country": "PS",
+  "city": "Hebron",
+  "host": "195.123.166.125",
+  "port": 9050,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Asunción · PY",
+  "country": "PY",
+  "city": "Asunción",
+  "host": "143.202.210.76",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Iasi · RO",
+  "country": "RO",
+  "city": "Iasi",
+  "host": "194.180.158.62",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Belgrade · RS",
+  "country": "RS",
+  "city": "Belgrade",
+  "host": "138.124.125.198",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Ufa · RU",
+  "country": "RU",
+  "city": "Ufa",
+  "host": "145.255.12.232",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Riyadh · SA",
+  "country": "SA",
+  "city": "Riyadh",
+  "host": "95.177.161.120",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Lund · SE",
+  "country": "SE",
+  "city": "Lund",
+  "host": "213.67.114.78",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Singapore · SG",
+  "country": "SG",
+  "city": "Singapore",
+  "host": "45.155.69.220",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Ljubljana · SI",
+  "country": "SI",
+  "city": "Ljubljana",
+  "host": "109.172.55.177",
+  "port": 1082,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Bratislava · SK",
+  "country": "SK",
+  "city": "Bratislava",
+  "host": "5.35.103.238",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Bangkok · TH",
+  "country": "TH",
+  "city": "Bangkok",
+  "host": "124.121.112.82",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Izmir · TR",
+  "country": "TR",
+  "city": "Izmir",
+  "host": "188.132.249.166",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Taipei · TW",
+  "country": "TW",
+  "city": "Taipei",
+  "host": "37.128.252.5",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Kyiv · UA",
+  "country": "UA",
+  "city": "Kyiv",
+  "host": "94.45.84.250",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Kampala · UG",
+  "country": "UG",
+  "city": "Kampala",
+  "host": "154.72.202.230",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Ajo · US",
+  "country": "US",
+  "city": "Ajo",
+  "host": "23.191.176.193",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Tashkent · UZ",
+  "country": "UZ",
+  "city": "Tashkent",
+  "host": "213.230.121.41",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Caracas · VE",
+  "country": "VE",
+  "city": "Caracas",
+  "host": "190.94.212.255",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Hanoi · VN",
+  "country": "VN",
+  "city": "Hanoi",
+  "host": "113.176.118.150",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Pristina · XK",
+  "country": "XK",
+  "city": "Pristina",
+  "host": "46.99.181.38",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Sanaa · YE",
+  "country": "YE",
+  "city": "Sanaa",
+  "host": "134.35.149.20",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ },
+ {
+  "name": "Hartenbos · ZA",
+  "country": "ZA",
+  "city": "Hartenbos",
+  "host": "102.220.53.153",
+  "port": 1080,
+  "protocol": "socks5",
+  "kind": "test"
+ }
+]

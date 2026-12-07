@@ -2,6 +2,8 @@
 (function () {
   "use strict";
 
+  var DIAL_LENGTH = 2 * Math.PI * 140;   // the progress ring around the button
+
   var API = {
     state: "/api/state",
     toggle: "/api/toggle",
@@ -23,6 +25,8 @@
   var currentPage = "home";
   var saveTimer = null;
   var dirty = false;
+  var windowVisible = false;
+  var lastPingRequest = 0;
 
   /* ------------------------------------------------------------------ net */
   function request(method, url, body) {
@@ -71,6 +75,29 @@
     return text.slice(0, 2).toUpperCase();
   }
 
+  var ICONS = {
+    home: '<svg viewBox="0 0 24 24"><path d="M3 11 12 3l9 8"/><path d="M5.5 10v10h13V10"/></svg>',
+    servers: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg>',
+    settings: '<svg viewBox="0 0 24 24"><path d="M4 7h9M17.5 7H20M4 17h4M12.5 17H20"/><circle cx="15" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>',
+    help: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.6 2.3c-.8.5-1.2 1-1.2 2"/><circle cx="12" cy="16.8" r=".9" fill="currentColor" stroke="none"/></svg>',
+    globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M4 12.5 9 18l11-12"/></svg>',
+    copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6.5A2.5 2.5 0 0 0 4 5.5v6A2.5 2.5 0 0 0 6.5 14"/></svg>',
+    gauge: '<svg viewBox="0 0 24 24"><path d="M4 15a8 8 0 1 1 16 0"/><path d="m12 15 4-5"/></svg>',
+    shield: '<svg viewBox="0 0 24 24"><path d="M12 2.6 20.4 6v6.1c0 4.4-3.5 8-8.4 9.3-4.9-1.3-8.4-4.9-8.4-9.3V6L12 2.6Z"/></svg>',
+    power: '<svg viewBox="0 0 24 24"><path d="M12 3.4a8.6 8.6 0 1 1-6.1 2.5"/><path d="M12 3.4v7.8"/></svg>',
+    plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+    close: '<svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>',
+    trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg>',
+    search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>',
+    chevron: '<svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>',
+    sliders: '<svg viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2.2"/><circle cx="15" cy="16" r="2.2"/></svg>',
+    burst: '<svg viewBox="0 0 24 24"><path d="M12 4v4M12 16v4M4 12h4M16 12h4"/><circle cx="12" cy="12" r="3.2"/></svg>'
+  };
+
+  function icon(name) { return ICONS[name] || ''; }
+
   function latency(ms) {
     if (ms === null || ms === undefined) { return { text: "—", tone: "bad" }; }
     if (ms < 0) { return { text: "…", tone: "wait" }; }
@@ -101,13 +128,22 @@
   }
 
   /* ----------------------------------------------------------------- pages */
-  function showPage(page) {
+  function showPage(page, options) {
+    var previous = currentPage;
     currentPage = page;
     document.querySelectorAll(".page").forEach(function (section) {
       section.hidden = section.dataset.page !== page;
     });
+    if (previous !== page) {
+      var target = document.querySelector('.page[data-page="' + page + '"]');
+      if (target) {
+        target.classList.remove("page--enter");
+        void target.offsetWidth;
+        target.classList.add("page--enter");
+      }
+    }
     document.body.classList.toggle("page-home", page === "home");
-    document.querySelectorAll(".nav-item").forEach(function (button) {
+    document.querySelectorAll(".nav-item, .dock__item").forEach(function (button) {
       if (button.dataset.page === page) {
         button.setAttribute("aria-current", "page");
       } else {
@@ -116,7 +152,10 @@
     });
     document.body.classList.remove("nav-open");
     if (page !== "home") { closeSheet(); }
-    if (page === "servers" && state) { renderServerPage(); }
+    if (page === "servers" && state) {
+      renderServerPage();
+      ensureLatency();
+    }
     var active = $("page-" + page);
     if (active) { active.scrollTop = 0; }
   }
@@ -217,7 +256,7 @@
         del.type = "button";
         del.className = "server-row__delete";
         del.title = "Удалить свой сервер";
-        del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg>';
+        del.innerHTML = icon("trash");
         del.addEventListener("click", function () {
           if (!window.confirm("Удалить сервер " + server.host + "?")) { return; }
           request("POST", API.serversDelete, { key: server.key })
@@ -235,7 +274,9 @@
     if (!state) { return; }
     $("island-sheet").hidden = false;
     $("island-region").setAttribute("aria-expanded", "true");
+    windowVisible = true;
     renderServers();
+    ensureLatency();
     $("sheet-search").value = "";
     $("sheet-search").focus();
   }
@@ -243,6 +284,18 @@
   function closeSheet() {
     $("island-sheet").hidden = true;
     $("island-region").setAttribute("aria-expanded", "false");
+    windowVisible = false;
+  }
+
+
+  function ensureLatency() {
+    // Latency is only worth measuring while somebody looks at the list.
+    if (!state || !windowVisible) { return; }
+    var now = Date.now();
+    if (now - lastPingRequest < 20000) { return; }
+    if (state.pinging) { return; }
+    lastPingRequest = now;
+    request("POST", API.ping).catch(function () {});
   }
 
   function toggleSheet() {
@@ -294,6 +347,13 @@
       ? "Прокси" : "Авто";
     $("stat-address").textContent = state.address || "—";
     $("stat-peak").textContent = money(state.speed_peak);
+
+    var dial = $("dial");
+    var seconds = 0;
+    if (on && state.uptime) {
+      seconds = parseInt(String(state.uptime).split(":")[2], 10) || 0;
+    }
+    dial.style.strokeDashoffset = String(DIAL_LENGTH * (1 - seconds / 60));
 
     $("help-port").textContent = state.port;
     $("brave-input").value = state.brave || (on ? "Команда доступна в Windows" : "");
@@ -356,6 +416,7 @@
       $("preset-select").value = s.preset;
       $("language-select").value = s.language;
       $("motion-toggle").checked = state.motion !== false;
+      $("eco-toggle").checked = state.eco === true;
       $("quiet-toggle").checked = state.quiet === true;
       $("chain-select").value = s.chain || "";
     }
@@ -411,6 +472,7 @@
       catalog_url: $("catalog-input").value,
       chain: $("chain-select").value,
       motion: $("motion-toggle").checked,
+      eco: $("eco-toggle").checked,
       quiet: $("quiet-toggle").checked
     };
   }
@@ -454,16 +516,7 @@
 
   /* ------------------------------------------------------------------ wiring */
   function bind() {
-    $("menu-btn").addEventListener("click", function () {
-      document.body.classList.toggle("nav-open");
-    });
-    document.body.addEventListener("click", function (event) {
-      if (!document.body.classList.contains("nav-open")) { return; }
-      if (event.target.closest(".rail") || event.target.closest("#menu-btn")) { return; }
-      document.body.classList.remove("nav-open");
-    });
-
-    document.querySelectorAll(".nav-item").forEach(function (button) {
+    document.querySelectorAll(".nav-item, .dock__item").forEach(function (button) {
       button.addEventListener("click", function () { showPage(button.dataset.page); });
     });
 
@@ -556,7 +609,7 @@
       $(id).addEventListener("input", markDirty);
       $(id).addEventListener("change", markDirty);
     });
-    ["whitelist-toggle", "motion-toggle", "quiet-toggle"].forEach(function (id) {
+    ["whitelist-toggle", "motion-toggle", "eco-toggle", "quiet-toggle"].forEach(function (id) {
       $(id).addEventListener("change", function () {
         markDirty();
         if (id === "motion-toggle") {
@@ -576,11 +629,38 @@
     });
   }
 
+  var FAST_TICK = 1000;
+  var IDLE_TICK = 3000;
+  var HIDDEN_TICK = 15000;
+  var ECO_TICK = 15000;
+  var tickTimer = null;
+
+  function scheduleTick() {
+    var delay = FAST_TICK;
+    var busy = state && (state.status === "connecting" || state.pinging ||
+      (state.download && state.download.busy) || state.catalog_busy);
+    var quiet = state && state.status === "on" && !busy;
+    if (document.hidden) {
+      delay = HIDDEN_TICK;              // a minimised window must not poll
+    } else if (state && state.eco) {
+      delay = ECO_TICK;                 // economical mode: four polls a minute
+    } else if (quiet) {
+      delay = IDLE_TICK;                // connected and calm: 3 s is plenty
+    } else if (!state) {
+      delay = 1500;
+    }
+    clearTimeout(tickTimer);
+    tickTimer = setTimeout(function () {
+      poll().catch(function () {}).then(scheduleTick);
+    }, delay);
+  }
+
   function loop() {
-    poll().catch(function () { /* keep trying; the server may still be starting */ });
-    setInterval(function () {
-      poll().catch(function () {});
-    }, 1000);
+    poll().catch(function () {}).then(scheduleTick);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) { poll().catch(function () {}).then(scheduleTick); }
+      else { scheduleTick(); }
+    });
   }
 
   bind();
