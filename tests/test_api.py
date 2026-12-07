@@ -239,26 +239,24 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn('198.51.100.8:1080', keys)
 
     def test_latency_is_measured_for_every_server(self):
-        config = tempfile.TemporaryDirectory()
-        self.addCleanup(config.cleanup)
-        env = patch.dict(os.environ, {'APPDATA': config.name, 'XDG_CONFIG_HOME': config.name})
-        env.start()
-        self.addCleanup(env.stop)
-        engine = tw1gss.Engine()
-        engine.add_server({'name': 'Lund · SE', 'country': 'SE', 'city': 'Lund',
-                           'host': '198.51.100.9', 'port': 1080})
-        key = '198.51.100.9:1080'
-        with patch.object(tw1gss, 'tcp_ping', return_value=42):
-            engine.ping_servers()
-            deadline = threading.Event()
-            for _ in range(200):
-                if not engine.ping_running:
-                    break
-                deadline.wait(0.05)
-        measured = {row['key']: row for row in engine.state()['servers']}
-        self.assertIn(key, measured)
-        self.assertEqual(measured[key]['ping'], 42)
-        self.assertFalse(engine.state()['pinging'])
+        with temp_store():
+            engine = tw1gss.Engine()
+            engine.add_server({'name': 'Lund · SE', 'country': 'SE', 'city': 'Lund',
+                               'host': '198.51.100.9', 'port': 1080})
+            key = '198.51.100.9:1080'
+            with patch.object(tw1gss, 'tcp_ping', return_value=42):
+                result = engine.ping_servers(force=True)
+                self.assertTrue(result.get('busy'), 'a forced sweep must run')
+                deadline = threading.Event()
+                for _ in range(200):
+                    if not engine.ping_running:
+                        break
+                    deadline.wait(0.05)
+            self.assertFalse(engine.ping_running, 'the sweep must finish')
+            measured = {row['key']: row for row in engine.state()['servers']}
+            self.assertIn(key, measured)
+            self.assertEqual(measured[key]['ping'], 42)
+            self.assertFalse(engine.state()['pinging'])
 
     def test_catalog_refresh_starts_in_background(self):
         with patch('servers.fetch', return_value=[]):
