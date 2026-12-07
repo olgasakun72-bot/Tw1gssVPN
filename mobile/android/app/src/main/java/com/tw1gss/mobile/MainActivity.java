@@ -160,7 +160,7 @@ public final class MainActivity extends Activity {
         screenHost = new LinearLayout(this);
         screenHost.setOrientation(LinearLayout.VERTICAL);
         root.addView(screenHost, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         dock = bottomDock();
         root.addView(dock, new LinearLayout.LayoutParams(
@@ -213,7 +213,7 @@ public final class MainActivity extends Activity {
         regionText.addView(dockRegion);
         region.addView(regionText);
         region.setOnClickListener(v -> showPage("servers"));
-        bar.addView(region, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f));
+        bar.addView(region, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 5));
 
         dockTime = new TextView(this);
         dockTime.setText("00:00:00");
@@ -221,7 +221,7 @@ public final class MainActivity extends Activity {
         dockTime.setTextSize(13);
         dockTime.setTypeface(null, Typeface.BOLD);
         dockTime.setId(R.id.capsule_time);
-        bar.addView(capsuleCell(R.string.cell_time, dockTime, 1f));
+        bar.addView(capsuleCell(R.string.cell_time, dockTime, 4));
 
         dockSpeed = new TextView(this);
         dockSpeed.setText(sR(R.string.speed_off));
@@ -229,7 +229,7 @@ public final class MainActivity extends Activity {
         dockSpeed.setTextSize(13);
         dockSpeed.setTypeface(null, Typeface.BOLD);
         dockSpeed.setId(R.id.capsule_speed);
-        bar.addView(capsuleCell(R.string.cell_speed, dockSpeed, 1f));
+        bar.addView(capsuleCell(R.string.cell_speed, dockSpeed, 4));
         return bar;
     }
 
@@ -250,7 +250,7 @@ public final class MainActivity extends Activity {
             final String target = PAGES[i];
             item.setOnClickListener(v -> showPage(target));
             item.setTag(target);
-            bar.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            bar.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         }
         return bar;
     }
@@ -346,15 +346,15 @@ public final class MainActivity extends Activity {
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        Button copy = pillButton(R.string.servers_own, false);
+        Button copy = pillButton(R.string.copy_address, false);
         copy.setId(R.id.proxy_copy);
         copy.setText(R.string.copy_address);
         copy.setOnClickListener(v -> copyAddress());
-        actions.addView(copy, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actions.addView(copy, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button choose = pillButton(R.string.servers_own, false);
         choose.setId(R.id.proxy_choose);
         LinearLayout.LayoutParams chooseParams = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         chooseParams.leftMargin = dp(8);
         choose.setOnClickListener(v -> showPage("servers"));
         actions.addView(choose, chooseParams);
@@ -402,7 +402,7 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView note = label(R.string.servers_status, 11, DIM, false);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         noteParams.leftMargin = dp(10);
         pingStatus.addView(note, noteParams);
         addFullWidth(column, pingStatus, 10);
@@ -467,7 +467,7 @@ public final class MainActivity extends Activity {
         host.setTextColor(DIM);
         host.setTextSize(11);
         body.addView(host);
-        row.addView(body, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(body, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         TextView ping = new TextView(this);
         ping.setText(Catalogue.latencyText(server.ping));

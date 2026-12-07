@@ -45,3 +45,9 @@
 "flash_selected" = "Server selected";
 "flash_not_running" = "Start the proxy first";
 "flash_invalid_port" = "Enter a port between 1 and 65535.";
+"port" = "SOCKS5 port (1–65535)";
+"state_error" = "Could not start. Check whether the port is in use.";
+"copy_address" = "Copy address";
+"stop" = "Stop";
+"channel" = "Local proxy status";
+"notification" = "Local proxy is running. Tap to open; use Stop to disconnect.";

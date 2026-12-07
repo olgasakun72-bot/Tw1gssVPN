@@ -47,4 +47,10 @@
     <string name="flash_selected">Server selected</string>
     <string name="flash_not_running">Start the proxy first</string>
     <string name="flash_invalid_port">Enter a port between 1 and 65535.</string>
+    <string name="port">SOCKS5 port (1–65535)</string>
+    <string name="state_error">Could not start. Check whether the port is in use.</string>
+    <string name="copy_address">Copy address</string>
+    <string name="stop">Stop</string>
+    <string name="channel">Local proxy status</string>
+    <string name="notification">Local proxy is running. Tap to open; use Stop to disconnect.</string>
 </resources>

@@ -47,4 +47,10 @@
     <string name="flash_selected">Servidor elegido</string>
     <string name="flash_not_running">Primero inicia el proxy</string>
     <string name="flash_invalid_port">Introduce un puerto entre 1 y 65535.</string>
+    <string name="port">Puerto SOCKS5 (1–65535)</string>
+    <string name="state_error">No se pudo iniciar. Comprueba si el puerto está ocupado.</string>
+    <string name="copy_address">Copiar dirección</string>
+    <string name="stop">Detener</string>
+    <string name="channel">Estado del proxy local</string>
+    <string name="notification">El proxy local está en marcha. Toca para abrir; «Detener» lo desconecta.</string>
 </resources>

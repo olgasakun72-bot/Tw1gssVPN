@@ -47,4 +47,10 @@
     <string name="flash_selected">Сервер выбран</string>
     <string name="flash_not_running">Сначала запустите прокси</string>
     <string name="flash_invalid_port">Введите порт от 1 до 65535.</string>
+    <string name="port">Порт SOCKS5 (1–65535)</string>
+    <string name="state_error">Не удалось запустить. Проверьте, свободен ли порт.</string>
+    <string name="copy_address">Копировать адрес</string>
+    <string name="stop">Остановить</string>
+    <string name="channel">Состояние локального прокси</string>
+    <string name="notification">Локальный прокси работает. Нажмите, чтобы открыть приложение; «Остановить» отключает прокси.</string>
 </resources>

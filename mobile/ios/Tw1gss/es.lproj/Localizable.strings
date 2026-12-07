@@ -45,3 +45,9 @@
 "flash_selected" = "Servidor elegido";
 "flash_not_running" = "Primero inicia el proxy";
 "flash_invalid_port" = "Introduce un puerto entre 1 y 65535.";
+"port" = "Puerto SOCKS5 (1–65535)";
+"state_error" = "No se pudo iniciar. Comprueba si el puerto está ocupado.";
+"copy_address" = "Copiar dirección";
+"stop" = "Detener";
+"channel" = "Estado del proxy local";
+"notification" = "El proxy local está en marcha. Toca para abrir; «Detener» lo desconecta.";
