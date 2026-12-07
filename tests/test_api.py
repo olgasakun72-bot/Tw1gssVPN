@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import tw1gss
+import servers as servers_module
 
 HEADERS = {'X-Tw1gss': '1', 'Content-Type': 'application/json'}
 
@@ -180,6 +181,52 @@ class ApiTest(unittest.TestCase):
         status, payload = self.call('/api/check', 'POST', {})
         self.assertEqual(status, 400)
         self.assertIn('подключитесь', payload['error'])
+
+    def test_catalog_replaces_test_servers_but_keeps_own(self):
+        """A fresh catalogue must replace stale relays, never leave the user's."""
+        config = tempfile.TemporaryDirectory()
+        self.addCleanup(config.cleanup)
+        env = patch.dict(os.environ, {'APPDATA': config.name, 'XDG_CONFIG_HOME': config.name})
+        env.start()
+        self.addCleanup(env.stop)
+        engine = tw1gss.Engine()
+        engine.add_server({'name': 'Mine', 'country': 'DE', 'city': 'Berlin',
+                           'host': '198.51.100.7', 'port': '1080'})
+        engine.server_list = engine.server_list + [
+            servers_module.Server({'name': 'Old · SE', 'country': 'SE', 'city': 'Lund',
+                                   'host': '198.51.100.8', 'port': 1080, 'kind': 'test'})]
+        fresh = [servers_module.Server({'name': 'Tokyo · JP', 'country': 'JP', 'city': 'Tokyo',
+                                        'host': '203.0.113.44', 'port': 1080, 'kind': 'test'})]
+        with patch.object(tw1gss.server_catalog, 'fetch', return_value=fresh) as fetch:
+            engine.refresh_catalog()
+            for _ in range(100):
+                if not engine.catalog_busy:
+                    break
+                threading.Event().wait(0.05)
+        self.assertTrue(fetch.called, engine.catalog_status)
+        keys = [server.key for server in engine.server_list]
+        self.assertIn('203.0.113.44:1080', keys)
+        self.assertIn('198.51.100.7:1080', keys)
+        self.assertNotIn('198.51.100.8:1080', keys)
+
+    def test_latency_is_measured_for_every_server(self):
+        config = tempfile.TemporaryDirectory()
+        self.addCleanup(config.cleanup)
+        env = patch.dict(os.environ, {'APPDATA': config.name, 'XDG_CONFIG_HOME': config.name})
+        env.start()
+        self.addCleanup(env.stop)
+        engine = tw1gss.Engine()
+        engine.add_server({'name': 'Lund · SE', 'country': 'SE', 'city': 'Lund',
+                           'host': '198.51.100.9', 'port': 1080})
+        with patch.object(tw1gss, 'tcp_ping', return_value=42):
+            engine.ping_servers()
+            for _ in range(100):
+                if not engine.ping_running:
+                    break
+                threading.Event().wait(0.05)
+        measured = engine.state()['servers']
+        self.assertEqual(measured[0]['ping'], 42)
+        self.assertFalse(engine.state()['pinging'])
 
     def test_catalog_refresh_starts_in_background(self):
         with patch('servers.fetch', return_value=[]):

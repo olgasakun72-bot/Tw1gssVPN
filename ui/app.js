@@ -14,7 +14,8 @@
     catalog: "/api/catalog/refresh",
     check: "/api/check",
     updatesCheck: "/api/updates/check",
-    updatesDownload: "/api/updates/download"
+    updatesDownload: "/api/updates/download",
+    ping: "/api/ping"
   };
 
   var $ = function (id) { return document.getElementById(id); };
@@ -70,6 +71,20 @@
     return text.slice(0, 2).toUpperCase();
   }
 
+  function latency(ms) {
+    if (ms === null || ms === undefined) { return { text: "—", tone: "bad" }; }
+    if (ms < 0) { return { text: "…", tone: "wait" }; }
+    var tone = ms < 90 ? "good" : (ms < 200 ? "ok" : "bad");
+    return { text: ms + " мс", tone: tone };
+  }
+
+  function byLatency(a, b) {
+    var left = a.ping, right = b.ping;
+    if (left === null || left === undefined) { left = 99999; }
+    if (right === null || right === undefined) { right = 99999; }
+    return left - right;
+  }
+
   function plural(count, one, few, many) {
     var tail = count % 100;
     if (tail >= 11 && tail <= 14) { return many; }
@@ -116,6 +131,7 @@
       return (server.label + " " + server.country + " " + server.city + " " + server.host)
         .toLowerCase().indexOf(term) >= 0;
     });
+    if (!term) { rows = rows.slice().sort(byLatency); }
     var list = $("sheet-list");
     list.innerHTML = "";
     if (!rows.length) {
@@ -132,12 +148,14 @@
       button.className = "server-row" + (server.key === selected ? " is-active" : "");
       button.setAttribute("role", "option");
       button.setAttribute("aria-selected", server.key === selected ? "true" : "false");
+      var ping = latency(server.ping);
       button.innerHTML =
         '<span class="server-row__flag">' + escapeHtml(flag(server)) + "</span>" +
         '<span class="server-row__body">' +
         '<span class="server-row__title">' + escapeHtml(serverTitle(server)) + "</span>" +
         '<span class="server-row__host">' + escapeHtml(server.host + ":" + server.port) +
         (server.own ? " · свой" : "") + "</span></span>" +
+        '<span class="ping ping--' + ping.tone + '">' + ping.text + "</span>" +
         (server.key === selected ? '<span class="server-row__state">выбран</span>' : "");
       button.addEventListener("click", function () { pickServer(server.key); });
       list.appendChild(button);
@@ -180,12 +198,14 @@
     rows.forEach(function (server) {
       var item = document.createElement("li");
       item.className = "server-row" + (state.server && state.server.key === server.key ? " is-active" : "");
+      var ping = latency(server.ping);
       item.innerHTML =
         '<span class="server-row__flag">' + escapeHtml(flag(server)) + "</span>" +
         '<span class="server-row__body">' +
         '<span class="server-row__title">' + escapeHtml(serverTitle(server)) + "</span>" +
         '<span class="server-row__host">' + escapeHtml(server.host + ":" + server.port) +
-        (server.own ? " · свой" : "") + "</span></span>";
+        (server.own ? " · свой" : "") + "</span></span>" +
+        '<span class="ping ping--' + ping.tone + '">' + ping.text + "</span>";
       var pick = document.createElement("button");
       pick.type = "button";
       pick.className = "btn btn--ghost";
@@ -251,6 +271,15 @@
     $("island-region-name").textContent = state.server
       ? (state.server.country || state.server.city || "сервер") : "не выбран";
     $("island-region-name").title = state.server ? state.server.label : "";
+    var chosen = state.server ? state.servers.filter(function (server) {
+      return server.key === state.server.key;
+    })[0] : null;
+    var chosenPing = chosen ? latency(chosen.ping) : null;
+    $("island-ping").hidden = !chosenPing;
+    if (chosenPing) {
+      $("island-ping").textContent = chosenPing.text;
+      $("island-ping").className = "ping ping--" + chosenPing.tone;
+    }
     $("island-uptime").textContent = on ? state.uptime : "00:00:00";
     $("island-speed").textContent = on ? money(state.speed) : "0 КБ/с";
 
@@ -276,7 +305,15 @@
 
     $("catalog-status").textContent = state.catalog_status || "";
     var total = state.servers.length;
+    var alive = state.servers.filter(function (server) {
+      return typeof server.ping === "number";
+    }).length;
+    var busyPing = state.pinging || state.servers.some(function (server) {
+      return server.ping === undefined;
+    });
     $("sheet-meta").textContent = total + " " + plural(total, "сервер", "сервера", "серверов")
+      + (alive ? " · отвечают " + alive : "")
+      + (busyPing ? " · измеряем пинг…" : "")
       + " · нажмите на регион";
 
     $("check-result").textContent = state.error || state.result || "";

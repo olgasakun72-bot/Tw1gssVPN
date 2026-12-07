@@ -153,6 +153,24 @@ class ApiError(Exception):
         self.status = status
 
 
+PING_TIMEOUT = 2.5
+PING_WORKERS = 12
+
+
+def tcp_ping(host, port, timeout=PING_TIMEOUT):
+    """Round-trip time to a TCP port in milliseconds, or ``None``.
+
+    This is a real reachability check of the SOCKS5 endpoint: a dead relay can
+    never be shown as "fast" just because DNS resolved.
+    """
+    started = time.monotonic()
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return int((time.monotonic() - started) * 1000)
+    except (OSError, ValueError):
+        return None
+
+
 class Engine:
     """Everything behind the interface: proxy lifecycle, catalogue, settings."""
 
@@ -180,6 +198,9 @@ class Engine:
         self.download_message = ''
         self.downloading = False
         self.ui_prefs = twigs_state.load()
+        self.pings = {}                 # 'host:port' -> milliseconds or None
+        self.ping_running = False
+        self.ping_round = 0
 
     # -- settings --------------------------------------------------------
     @property
@@ -274,7 +295,10 @@ class Engine:
             try:
                 if url:
                     found = server_catalog.fetch(url)
-                    merged = {s.key: s for s in self.server_list}
+                    # Keep the user's own servers, replace the catalogue wholesale:
+                    # stale test relays must not pile up next to fresh ones.
+                    merged = {s.key: s for s in self.server_list
+                              if s.extra.get('kind') != 'test'}
                     merged.update({s.key: s for s in found})
                     server_catalog.save_local([s.to_dict() for s in merged.values()])
                     self.server_list = list(merged.values())
@@ -292,6 +316,40 @@ class Engine:
                 self.catalog_status = message
         threading.Thread(target=work, name='tw1gss-catalog', daemon=True).start()
         return {'busy': True}
+
+    # -- latency ---------------------------------------------------------
+    def ping_servers(self, force=False):
+        """Measure TCP latency for every catalogue server in the background."""
+        with self.lock:
+            if self.ping_running:
+                return {'busy': True}
+            targets = [(s.key, s.host, s.port) for s in self.server_list]
+            if not targets:
+                return {'busy': False, 'count': 0}
+            self.ping_running = True
+            self.ping_round += 1
+
+        def work():
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=PING_WORKERS) as pool:
+                results = list(pool.map(lambda item: tcp_ping(item[1], item[2]), targets))
+            with self.lock:
+                for (key, _, _), value in zip(targets, results):
+                    self.pings[key] = value
+                self.ping_running = False
+        threading.Thread(target=work, name='tw1gss-ping', daemon=True).start()
+        return {'busy': True, 'count': len(targets)}
+
+    def _maybe_reping(self):
+        """Keep numbers honest: refresh stale or unreachable entries over time."""
+        with self.lock:
+            if self.ping_running or not self.server_list:
+                return
+            missing = [s for s in self.server_list if s.key not in self.pings]
+            if not missing and self.ping_round % 12 == 0:
+                missing = list(self.server_list)
+        if missing:
+            self.ping_servers()
 
     # -- proxy -----------------------------------------------------------
     def build_policy_and_chain(self, values):
@@ -387,6 +445,7 @@ class Engine:
                 if not proxy.is_alive():
                     self.last_error = f'Соединение прервано: {proxy.error or "ядро остановилось"}'
                     self.stop()
+        self._maybe_reping()
 
     def uptime(self):
         if not self.ready or not self.connected_at:
@@ -490,7 +549,9 @@ class Engine:
                 'chain': ({'key': chain.key, 'label': chain.label()} if chain else None),
                 'servers': [{'key': s.key, 'label': s.label(), 'country': s.country,
                              'city': s.city, 'host': s.host, 'port': s.port,
+                             'ping': self.pings.get(s.key),
                              'own': not bool(s.extra.get('kind') == 'test')} for s in self.server_list],
+                'pinging': self.ping_running,
                 'settings': self.public_settings(),
                 'motion': self.ui_prefs.get('motion', True),
                 'quiet': self.ui_prefs.get('quiet', False),
@@ -627,6 +688,8 @@ class Handler(BaseHTTPRequestHandler):
             return {'ok': True, **engine.delete_server(payload.get('key'))}
         if path == '/api/catalog/refresh':
             return engine.refresh_catalog()
+        if path == '/api/ping':
+            return engine.ping_servers(force=True)
         if path == '/api/check':
             return engine.check(payload.get('url'))
         if path == '/api/updates/check':
@@ -685,8 +748,10 @@ class App:
                                               daemon=True)
         self.server_thread.start()
         self.window = None
-        self.browser_process = None
         self.engine.check_updates()
+        if not self.engine.server_list and self.engine.catalog_url:
+            # First launch: the region list must not be empty.
+            self.engine.refresh_catalog()
 
     def tick(self):
         while not self.stop_event.wait(1.0):
