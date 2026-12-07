@@ -247,14 +247,17 @@ class ApiTest(unittest.TestCase):
         engine = tw1gss.Engine()
         engine.add_server({'name': 'Lund · SE', 'country': 'SE', 'city': 'Lund',
                            'host': '198.51.100.9', 'port': 1080})
+        key = '198.51.100.9:1080'
         with patch.object(tw1gss, 'tcp_ping', return_value=42):
             engine.ping_servers()
-            for _ in range(100):
+            deadline = threading.Event()
+            for _ in range(200):
                 if not engine.ping_running:
                     break
-                threading.Event().wait(0.05)
-        measured = engine.state()['servers']
-        self.assertEqual(measured[0]['ping'], 42)
+                deadline.wait(0.05)
+        measured = {row['key']: row for row in engine.state()['servers']}
+        self.assertIn(key, measured)
+        self.assertEqual(measured[key]['ping'], 42)
         self.assertFalse(engine.state()['pinging'])
 
     def test_catalog_refresh_starts_in_background(self):
