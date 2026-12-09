@@ -19,8 +19,10 @@ def read_exact(sock, count):
     return data
 
 
-def check_https(url, proxy_host=HOST, proxy_port=PORT, timeout=10):
+def check_https(url, proxy_host=HOST, proxy_port=PORT, timeout=8):
     """Send a certificate-verified HTTPS GET via SOCKS5 with remote DNS."""
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError('Не указан адрес для проверки')
     parts = urlsplit(url.strip())
     if (parts.scheme.lower() != 'https' or not parts.hostname or
             parts.username is not None or parts.password is not None):

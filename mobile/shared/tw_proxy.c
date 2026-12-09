@@ -22,7 +22,9 @@
 
 #define TW_MAX_CLIENTS 64
 #define TW_IO_TIMEOUT 10
-#define TW_CONNECT_MS 10000
+#define TW_CONNECT_MS 6000
+#define TW_CONNECT_ATTEMPTS 2
+#define TW_SOCKET_BUFFER 262144
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
@@ -60,8 +62,19 @@ static void socket_options(int fd) {
     struct timeval timeout = {TW_IO_TIMEOUT, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-#ifdef SO_NOSIGPIPE
+    /* Fat TCP windows keep high-latency relay links fast. */
+    int buffer = TW_SOCKET_BUFFER;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer));
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, sizeof(buffer));
     int on = 1;
+    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+#ifdef TCP_KEEPIDLE
+    int idle = 30, interval = 10, count = 3;
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
+#endif
+#ifdef SO_NOSIGPIPE
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 #endif
 }
@@ -190,7 +203,7 @@ static int tcp_connect(const char *host, int port) {
 }
 
 /* Ask an upstream SOCKS5 relay to reach host:port (no authentication). */
-static int open_via_upstream(const char *host, int port, Upstream upstream) {
+static int try_open_via_upstream(const char *host, int port, Upstream upstream) {
     int fd = tcp_connect(upstream.host, upstream.port);
     if (fd < 0) return -1;
     unsigned char greeting[3] = {5, 1, 0};
@@ -231,6 +244,15 @@ static int open_via_upstream(const char *host, int port, Upstream upstream) {
     } else { close(fd); return -1; }
     unsigned char discard[262];
     if (skip && receive_exact(fd, discard, skip)) { close(fd); return -1; }
+    return fd;
+}
+
+/* One quick retry: a flaky first handshake must not fail the whole request. */
+static int open_via_upstream(const char *host, int port, Upstream upstream) {
+    int fd = -1;
+    for (int attempt = 0; attempt < TW_CONNECT_ATTEMPTS && fd < 0 && is_running(); ++attempt) {
+        fd = try_open_via_upstream(host, port, upstream);
+    }
     return fd;
 }
 

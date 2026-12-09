@@ -14,6 +14,7 @@ import asyncio
 import errno
 import socket
 import threading
+import time
 
 from udp_relay import UDPAssociation
 from whitelist import BLOCK, DIRECT, RELAY, WhitelistPolicy
@@ -26,11 +27,53 @@ PROFILES = {
     'TCP + TLS': (True, True),
 }
 HANDSHAKE_TIMEOUT = 10
-CONNECT_TIMEOUT = 15
-CHAIN_TIMEOUT = 20
+CONNECT_TIMEOUT = 8        # one attempt is fast; a retry below covers flakes
+CHAIN_TIMEOUT = 12
 TLS_BUFFER_TIMEOUT = 2
 MAX_TLS_RECORD = 18432
 MAX_CLIENTS = 128
+DNS_TTL = 60.0             # cached lookups repeat instantly for parallel tabs
+HAPPY_EYEBALLS_DELAY = 0.2 # stagger competing addresses (IPv6 first, IPv4 next)
+KEEPALIVE_INTERVAL = 25.0  # keep the relay path warm: no setup cost on click
+SOCKET_BUFFER = 262144     # fat TCP windows survive high-latency relays
+
+
+class DnsCache:
+    """Small async DNS cache: one lookup feeds every connection to a host."""
+
+    def __init__(self, ttl=DNS_TTL):
+        self.ttl = ttl
+        self._entries = {}
+        self._lock = threading.Lock()
+
+    def get(self, host):
+        with self._lock:
+            entry = self._entries.get(host)
+            if entry and time.monotonic() - entry[1] < self.ttl:
+                return entry[0]
+            return None
+
+    def put(self, host, addresses):
+        with self._lock:
+            now = time.monotonic()
+            self._entries[host] = (addresses, now)
+            if len(self._entries) > 512:
+                stale = [key for key, (_, seen) in self._entries.items()
+                         if now - seen >= self.ttl]
+                for key in stale:
+                    self._entries.pop(key, None)
+
+    async def resolve(self, host, port):
+        cached = self.get(host)
+        if cached:
+            return cached
+        loop = asyncio.get_running_loop()
+        infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addresses = [(family, sockaddr) for family, _, _, _, sockaddr in infos]
+        if not addresses:
+            raise OSError('DNS не вернул адресов')
+        self.put(host, addresses)
+        return addresses
 
 
 def split_tls_record(data):
@@ -151,6 +194,63 @@ def error_code(exc):
     return 1
 
 
+async def open_direct(host, port, timeout, dns_cache=None):
+    """Open one TCP connection as fast as the network allows.
+
+    Two things make the first request (ChatGPT, a call) feel instant:
+    * resolved addresses are cached, so parallel browser tabs skip DNS;
+    * every resolved address races in parallel — a dead IPv6 route can no
+      longer stall a working IPv4 one (the classic "waits, then times out").
+    """
+    if dns_cache is not None:
+        addresses = await dns_cache.resolve(host, port)
+    else:
+        loop = asyncio.get_running_loop()
+        infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addresses = [(family, sockaddr) for family, _, _, _, sockaddr in infos]
+
+    deadline = time.monotonic() + timeout
+    errors = []
+
+    async def attempt(family, sockaddr, delay):
+        if delay > 0:
+            await asyncio.sleep(delay)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise asyncio.TimeoutError()
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(sockaddr[0], sockaddr[1], family=family), remaining)
+        return reader, writer
+
+    tasks = [asyncio.ensure_future(attempt(family, sockaddr,
+                                           index * HAPPY_EYEBALLS_DELAY))
+             for index, (family, sockaddr) in enumerate(addresses)]
+    pending = set(tasks)
+    try:
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                try:
+                    connection = task.result()
+                except (OSError, asyncio.TimeoutError) as exc:
+                    errors.append(exc)
+                    continue
+                for loser in pending:
+                    loser.cancel()
+                for loser in pending:
+                    try:
+                        await loser
+                    except (asyncio.CancelledError, OSError, asyncio.TimeoutError):
+                        pass
+                return connection
+    finally:
+        for task in pending:
+            task.cancel()
+    if errors:
+        raise errors[-1]
+    raise OSError('Нет адресов для подключения')
+
+
 class ProxyServer:
     """Runs an asyncio proxy in a background thread; safe to stop repeatedly.
 
@@ -159,7 +259,8 @@ class ProxyServer:
     travels user → relay 1 → relay 2 → … → destination, which is what lets a
     server in another country pull traffic through a second country.
     """
-    def __init__(self, port, profile='TCP: разделение', policy=None, upstream=None, chain=None):
+    def __init__(self, port, profile='TCP: разделение', policy=None, upstream=None, chain=None,
+                 connect_timeout=CONNECT_TIMEOUT, dns_cache=True, keepalive=True):
         if profile not in PROFILES:
             raise ValueError('Неизвестная стратегия')
         if not isinstance(port, int) or not 0 <= port <= 65535:
@@ -170,6 +271,10 @@ class ProxyServer:
         self.chain = list(chain or ())
         if upstream is not None:
             self.chain.insert(0, upstream)
+        self.connect_timeout = connect_timeout
+        self.dns_cache = DnsCache() if dns_cache else None
+        self.keepalive_enabled = bool(keepalive)
+        self.keepalive_thread = None
         self.relay_failures = 0
         self.relay_successes = 0
         # Counters read by the interface to show live throughput; they never
@@ -227,6 +332,10 @@ class ProxyServer:
         self.started.set()
         if self.stop_requested.is_set():
             self.stop_event.set()
+        if self.keepalive_enabled and self.chain:
+            self.keepalive_thread = threading.Thread(
+                target=self._keepalive_loop, name='tw1gss-keepalive', daemon=True)
+            self.keepalive_thread.start()
         try:
             await self.stop_event.wait()
         finally:
@@ -254,6 +363,39 @@ class ProxyServer:
     def is_alive(self):
         return bool(self.thread and self.thread.is_alive())
 
+    def _keepalive_loop(self):
+        """Keep the relay path warm in the background.
+
+        A short session through the chain every ~25 seconds keeps NAT mappings
+        and relay-side DNS fresh, so the first real request (ChatGPT, a call)
+        does not pay the full setup cost — and a dead relay is noticed early.
+        """
+        while not self.stop_requested.is_set():
+            for upstream in list(self.chain):
+                if self.stop_requested.is_set():
+                    return
+                try:
+                    loop = self.loop
+                    if loop is None or loop.is_closed():
+                        return
+                    future = asyncio.run_coroutine_threadsafe(
+                        self._warm_connection(upstream), loop)
+                    future.result(timeout=CHAIN_TIMEOUT)
+                except Exception:
+                    pass                 # background warmth, not a user failure
+            if self.stop_requested.wait(KEEPALIVE_INTERVAL):
+                return
+
+    async def _warm_connection(self, upstream):
+        """One short-lived session through the chain to its own SOCKS port."""
+        stream = await asyncio.wait_for(upstream.open(upstream.host, upstream.port), CHAIN_TIMEOUT)
+        _reader, writer = stream
+        try:
+            writer.close()
+            await writer.wait_closed()
+        except (OSError, ConnectionError):
+            pass
+
     async def _client(self, client_reader, client_writer):
         task = asyncio.current_task()
         self.tasks.add(task)
@@ -275,6 +417,17 @@ class ProxyServer:
             sock = remote_writer.get_extra_info('socket')
             if sock:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, SOCKET_BUFFER)
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SOCKET_BUFFER)
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                    for option, value in (('TCP_KEEPIDLE', 30), ('TCP_KEEPINTVL', 10),
+                                          ('TCP_KEEPCNT', 3)):
+                        number = getattr(socket, option, None)
+                        if number is not None:
+                            sock.setsockopt(socket.IPPROTO_TCP, number, value)
+                except OSError:
+                    pass
             await asyncio.gather(relay(client_reader, remote_writer, self.profile, self.count_sent),
                                  relay(remote_reader, client_writer, None, self.count_received))
         except (OSError, ValueError, UnicodeError, asyncio.IncompleteReadError, asyncio.TimeoutError):
@@ -307,13 +460,16 @@ class ProxyServer:
         if route == RELAY:
             if not self.chain:
                 raise OSError('Включён обход белых списков, но сервер не выбран')
-            try:
-                return await asyncio.wait_for(self._open_chain(host, port), CHAIN_TIMEOUT)
-            except (OSError, ValueError):
-                self.relay_failures += 1
-                raise
+            last_error = None
+            for _attempt in range(2):      # one quick retry: flakes cost no clicks
+                try:
+                    return await asyncio.wait_for(self._open_chain(host, port), CHAIN_TIMEOUT)
+                except (OSError, ValueError) as exc:
+                    last_error = exc
+            self.relay_failures += 1     # one failed connection counts once
+            raise last_error
         # Whitelisted and ordinary destinations always stay direct.
-        return await asyncio.wait_for(asyncio.open_connection(host, port), CONNECT_TIMEOUT)
+        return await open_direct(host, port, self.connect_timeout, self.dns_cache)
 
     async def _open_chain(self, host, port):
         """Open the destination through the relay chain.

@@ -51,3 +51,15 @@
 "stop" = "Stop";
 "channel" = "Local proxy status";
 "notification" = "Local proxy is running. Tap to open; use Stop to disconnect.";
+"settings_split" = "DPI bypass (TCP splitting)";
+"settings_split_hint" = "Splits the first packets so DPI does not block sites.";
+"settings_keepalive" = "Keep the route warm";
+"settings_keepalive_hint" = "Periodically checks the server so pages open faster.";
+"settings_check" = "Check network";
+"settings_check_hint" = "Measures whether the selected server responds.";
+"check_ok" = "The network responds";
+"check_fail" = "The server does not respond";
+"settings_auto_ping" = "Measure latency automatically";
+"settings_auto_ping_hint" = "Checks server latency when the list opens.";
+"settings_about" = "About";
+"about_version" = "Version";

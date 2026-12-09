@@ -50,6 +50,24 @@ class PhoneShellTests(unittest.TestCase):
         swift = (ROOT / 'mobile/ios/Tw1gss/Tw1gssMobileApp.swift').read_text(encoding='utf-8')
         self.assertIn('tw_proxy_start_ex', swift)
 
+    def test_launcher_icon_ships_on_both_platforms(self):
+        """The TK mark is the app icon on every platform and every density."""
+        res = ANDROID / 'res'
+        manifest = (ANDROID / 'AndroidManifest.xml').read_text(encoding='utf-8')
+        self.assertIn('android:icon="@mipmap/ic_launcher"', manifest)
+        self.assertIn('android:roundIcon="@mipmap/ic_launcher_round"', manifest)
+        for density in ('mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi'):
+            folder = res / ('mipmap-' + density)
+            self.assertTrue((folder / 'ic_launcher.png').is_file(), density)
+            self.assertTrue((folder / 'ic_launcher_round.png').is_file(), density)
+        self.assertTrue((res / 'mipmap-anydpi-v26' / 'ic_launcher.xml').is_file())
+        self.assertTrue((res / 'drawable' / 'ic_launcher_foreground.png').is_file())
+        ios_icon = (ROOT / 'mobile/ios/Tw1gss/Assets.xcassets/AppIcon.appiconset/app-icon.png')
+        self.assertTrue(ios_icon.is_file())
+        self.assertTrue((ROOT / 'assets' / 'tw1gss.ico').is_file())
+        self.assertTrue((ROOT / 'assets' / 'twigs.ico').is_file())
+        self.assertTrue((ROOT / 'ui' / 'icon.svg').is_file())
+
     def test_pet_is_not_shipped_on_phones(self):
         java = (ANDROID / 'java/com/tw1gss/mobile/MainActivity.java').read_text(encoding='utf-8')
         self.assertNotIn('twigs', java.lower())

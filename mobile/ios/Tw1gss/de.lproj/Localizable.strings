@@ -51,3 +51,15 @@
 "stop" = "Stoppen";
 "channel" = "Status des lokalen Proxys";
 "notification" = "Der lokale Proxy läuft. Tippe zum Öffnen; „Stoppen“ trennt die Verbindung.";
+"settings_split" = "DPI-Umgehung (TCP-Splitting)";
+"settings_split_hint" = "Teilt die ersten Pakete, damit DPI Seiten nicht blockiert.";
+"settings_keepalive" = "Route warm halten";
+"settings_keepalive_hint" = "Prüft den Server regelmäßig, damit Seiten schneller laden.";
+"settings_check" = "Netzwerk prüfen";
+"settings_check_hint" = "Prüft, ob der gewählte Server antwortet.";
+"check_ok" = "Das Netzwerk antwortet";
+"check_fail" = "Der Server antwortet nicht";
+"settings_auto_ping" = "Latenz automatisch messen";
+"settings_auto_ping_hint" = "Misst die Latenz beim Öffnen der Serverliste.";
+"settings_about" = "Über die App";
+"about_version" = "Version";

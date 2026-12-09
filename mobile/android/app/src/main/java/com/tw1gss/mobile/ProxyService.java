@@ -26,7 +26,7 @@ public final class ProxyService extends Service {
         Intent stop = new Intent(this, ProxyService.class).setAction(ACTION_STOP);
         PendingIntent stopIntent = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(getString(R.string.app_name))
                 .setContentText(getString(R.string.notification))
                 .setStyle(new Notification.BigTextStyle().bigText(getString(R.string.notification)))

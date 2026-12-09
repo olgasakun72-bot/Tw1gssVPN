@@ -53,4 +53,16 @@
     <string name="stop">Zatrzymaj</string>
     <string name="channel">Stan lokalnego proxy</string>
     <string name="notification">Lokalne proxy działa. Dotknij, aby otworzyć; „Zatrzymaj” rozłącza.</string>
+    <string name="settings_split">Omijanie DPI (dzielenie TCP)</string>
+    <string name="settings_split_hint">Dzieli pierwsze pakiety, aby DPI nie blokował stron.</string>
+    <string name="settings_keepalive">Utrzymuj ciepłą trasę</string>
+    <string name="settings_keepalive_hint">Regularnie sprawdza serwer, dzięki czemu strony ładują się szybciej.</string>
+    <string name="settings_check">Sprawdź sieć</string>
+    <string name="settings_check_hint">Sprawdza, czy wybrany serwer odpowiada.</string>
+    <string name="check_ok">Sieć odpowiada</string>
+    <string name="check_fail">Serwer nie odpowiada</string>
+    <string name="settings_auto_ping">Mierz opóźnienie automatycznie</string>
+    <string name="settings_auto_ping_hint">Mierzy opóźnienie po otwarciu listy serwerów.</string>
+    <string name="settings_about">O aplikacji</string>
+    <string name="about_version">Wersja</string>
 </resources>

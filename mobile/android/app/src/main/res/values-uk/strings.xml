@@ -53,4 +53,16 @@
     <string name="stop">Зупинити</string>
     <string name="channel">Стан локального проксі</string>
     <string name="notification">Локальний проксі працює. Натисніть, щоб відкрити застосунок; «Зупинити» вимикає проксі.</string>
+    <string name="settings_split">Обхід DPI (TCP-розщеплення)</string>
+    <string name="settings_split_hint">Перші пакети діляться на частини, щоб DPI не блокував сайти.</string>
+    <string name="settings_keepalive">Підтримувати маршрут теплим</string>
+    <string name="settings_keepalive_hint">Періодично перевіряє сервер — сайти відкриваються швидше.</string>
+    <string name="settings_check">Перевірити мережу</string>
+    <string name="settings_check_hint">Перевіряє, чи відповідає вибраний сервер.</string>
+    <string name="check_ok">Мережа відповідає</string>
+    <string name="check_fail">Сервер не відповідає</string>
+    <string name="settings_auto_ping">Вимірювати затримку автоматично</string>
+    <string name="settings_auto_ping_hint">Вимірює пінг при відкритті списку серверів.</string>
+    <string name="settings_about">Про застосунок</string>
+    <string name="about_version">Версія</string>
 </resources>

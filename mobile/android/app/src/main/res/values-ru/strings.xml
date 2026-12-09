@@ -53,4 +53,16 @@
     <string name="stop">Остановить</string>
     <string name="channel">Состояние локального прокси</string>
     <string name="notification">Локальный прокси работает. Нажмите, чтобы открыть приложение; «Остановить» отключает прокси.</string>
+    <string name="settings_split">Обход DPI (TCP-разделение)</string>
+    <string name="settings_split_hint">Первые пакеты делятся на части, чтобы DPI не блокировал сайты.</string>
+    <string name="settings_keepalive">Поддерживать маршрут тёплым</string>
+    <string name="settings_keepalive_hint">Периодически проверяет сервер — сайты открываются быстрее.</string>
+    <string name="settings_check">Проверить сеть</string>
+    <string name="settings_check_hint">Проверяет, отвечает ли выбранный сервер.</string>
+    <string name="check_ok">Сеть отвечает</string>
+    <string name="check_fail">Сервер не отвечает</string>
+    <string name="settings_auto_ping">Измерять задержку автоматически</string>
+    <string name="settings_auto_ping_hint">Замеряет пинг при открытии списка серверов.</string>
+    <string name="settings_about">О приложении</string>
+    <string name="about_version">Версия</string>
 </resources>

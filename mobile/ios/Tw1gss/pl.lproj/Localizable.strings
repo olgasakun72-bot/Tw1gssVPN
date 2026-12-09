@@ -51,3 +51,15 @@
 "stop" = "Zatrzymaj";
 "channel" = "Stan lokalnego proxy";
 "notification" = "Lokalne proxy działa. Dotknij, aby otworzyć; „Zatrzymaj” rozłącza.";
+"settings_split" = "Omijanie DPI (dzielenie TCP)";
+"settings_split_hint" = "Dzieli pierwsze pakiety, aby DPI nie blokował stron.";
+"settings_keepalive" = "Utrzymuj ciepłą trasę";
+"settings_keepalive_hint" = "Regularnie sprawdza serwer, dzięki czemu strony ładują się szybciej.";
+"settings_check" = "Sprawdź sieć";
+"settings_check_hint" = "Sprawdza, czy wybrany serwer odpowiada.";
+"check_ok" = "Sieć odpowiada";
+"check_fail" = "Serwer nie odpowiada";
+"settings_auto_ping" = "Mierz opóźnienie automatycznie";
+"settings_auto_ping_hint" = "Mierzy opóźnienie po otwarciu listy serwerów.";
+"settings_about" = "O aplikacji";
+"about_version" = "Wersja";

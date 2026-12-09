@@ -407,7 +407,13 @@
 
     if (!dirty) {
       $("port-input").value = s.port || "";
+      $("url-input").value = s.url || "";
+      $("timeout-input").value = s.connect_timeout || "8";
       $("whitelist-toggle").checked = !!s.whitelist_enabled;
+      $("fastest-toggle").checked = s.auto_fastest === true;
+      $("autostart-toggle").checked = s.auto_connect === true;
+      $("keepalive-toggle").checked = s.keepalive !== false;
+      $("dnscache-toggle").checked = s.dns_cache !== false;
       $("whitelist-hosts").value = s.whitelist_hosts || "";
       $("blocked-hosts").value = s.blocked_hosts || "";
       $("catalog-input").value = s.catalog_default ? "" : (s.catalog_url || "");
@@ -471,6 +477,12 @@
       blocked_hosts: $("blocked-hosts").value,
       catalog_url: $("catalog-input").value,
       chain: $("chain-select").value,
+      url: $("url-input").value,
+      connect_timeout: $("timeout-input").value,
+      auto_fastest: $("fastest-toggle").checked,
+      auto_connect: $("autostart-toggle").checked,
+      keepalive: $("keepalive-toggle").checked,
+      dns_cache: $("dnscache-toggle").checked,
       motion: $("motion-toggle").checked,
       eco: $("eco-toggle").checked,
       quiet: $("quiet-toggle").checked
@@ -604,12 +616,13 @@
       });
     });
 
-    ["port-input", "whitelist-hosts", "blocked-hosts", "catalog-input",
-      "preset-select", "language-select", "chain-select"].forEach(function (id) {
+    ["port-input", "url-input", "timeout-input", "whitelist-hosts", "blocked-hosts",
+      "catalog-input", "preset-select", "language-select", "chain-select"].forEach(function (id) {
       $(id).addEventListener("input", markDirty);
       $(id).addEventListener("change", markDirty);
     });
-    ["whitelist-toggle", "motion-toggle", "eco-toggle", "quiet-toggle"].forEach(function (id) {
+    ["whitelist-toggle", "fastest-toggle", "autostart-toggle", "keepalive-toggle",
+      "dnscache-toggle", "motion-toggle", "eco-toggle", "quiet-toggle"].forEach(function (id) {
       $(id).addEventListener("change", function () {
         markDirty();
         if (id === "motion-toggle") {

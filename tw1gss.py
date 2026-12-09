@@ -35,8 +35,8 @@ import servers as server_catalog
 import twigs_state
 import updater
 from proxy_check import check_https
-from settings import (DEFAULT_CATALOG, DEFAULTS, load_settings, parse_port, save_settings,
-                      settings_path)
+from settings import (DEFAULT_CATALOG, DEFAULTS, load_settings, parse_port, parse_timeout,
+                      save_settings, settings_path)
 from ui_helpers import brave_command, check_error_message, start_error_message
 from whitelist import RELAY, RuleError, WhitelistPolicy
 
@@ -207,8 +207,38 @@ class Engine:
         self.ping_times = {}            # 'host:port' -> monotonic measurement time
         self.ping_running = False
         self.ping_round = 0
+        self._integrity_cache = {'ok': True, 'manifest': False, 'checked': 0.0}
         self._load_pings()
         self.sync_bundled_catalogue()
+        if integrity.packaged():
+            threading.Thread(target=self._refresh_integrity, name='tw1gss-integrity',
+                             daemon=True).start()
+
+    def _refresh_integrity(self):
+        """Verify the install at most twice an hour, never on the UI request path.
+
+        Hashing every installed file on each state poll made the interface feel
+        slow; the result is cached and refreshed quietly in this thread.
+        """
+        try:
+            result = integrity.verify_manifest(Path(sys.executable).parent)
+            result['checked'] = time.monotonic()
+            self._integrity_cache = result
+        except Exception:
+            pass
+
+    def integrity_state(self):
+        result = dict(self._integrity_cache)
+        if integrity.packaged() and time.monotonic() - result.get('checked', 0) > 1800:
+            if not getattr(self, '_integrity_running', False):
+                self._integrity_running = True
+
+                def work():
+                    self._refresh_integrity()
+                    self._integrity_running = False
+                threading.Thread(target=work, name='tw1gss-integrity', daemon=True).start()
+        result.pop('checked', None)
+        return result
 
     # -- settings --------------------------------------------------------
     @property
@@ -230,6 +260,11 @@ class Engine:
                 merged[key] = value
         try:
             merged['port'] = str(parse_port(merged.get('port', DEFAULTS['port'])))
+        except ValueError as exc:
+            raise ApiError(str(exc))
+        try:
+            merged['connect_timeout'] = str(parse_timeout(merged.get('connect_timeout',
+                                                                     DEFAULTS['connect_timeout'])))
         except ValueError as exc:
             raise ApiError(str(exc))
         if merged.get('preset') not in PROFILES:
@@ -472,9 +507,22 @@ class Engine:
             port = parse_port(values['port'])
             if values['preset'] not in PROFILES:
                 raise ApiError('Выберите стратегию.')
+            if values.get('auto_fastest') and not values.get('server'):
+                fastest = min((s for s in self.server_list if self.pings.get(s.key) is not None),
+                              key=lambda s: self.pings.get(s.key, 10 ** 9), default=None)
+                if fastest is not None:
+                    self.settings['server'] = fastest.key
+                    values['server'] = fastest.key
+                    save_settings(self.settings)
+                    self.settings = load_settings()
+                    self.catalog_status = f'Автовыбор: {fastest.label()}'
             policy, chain = self.build_policy_and_chain(values)
             save_settings(values)
-            proxy = ProxyServer(port, values['preset'], policy=policy, chain=chain)
+            proxy = ProxyServer(port, values['preset'], policy=policy, chain=chain,
+                                connect_timeout=parse_timeout(values.get('connect_timeout',
+                                                                         DEFAULTS['connect_timeout'])),
+                                dns_cache=bool(values.get('dns_cache', True)),
+                                keepalive=bool(values.get('keepalive', True)))
             self.pending_proxy = proxy
             self.active_preset = values['preset']
 
@@ -563,18 +611,22 @@ class Engine:
             target, generation, port = (url or self.settings.get('url')), self.generation, self.active_port
 
         def run():
+            ok = False
             try:
                 status, reason = check_https(target, proxy_port=port)
                 text = f'Ответ {status} {reason}. Откройте сайт в браузере, чтобы убедиться.'
                 ok = True
-            except (OSError, ValueError, RuntimeError, http.client.HTTPException) as exc:
-                text = check_error_message(exc)
-                ok = False
-            with self.lock:
-                self.checking = False
-                if generation == self.generation:
-                    self.result = text
-                self.last_check_ok = ok
+            except Exception as exc:       # any failure is a message, never a hang
+                try:
+                    text = check_error_message(exc)
+                except Exception:
+                    text = 'Не удалось проверить сайт: ' + str(exc)
+            finally:
+                with self.lock:
+                    self.checking = False
+                    if generation == self.generation:
+                        self.result = text
+                    self.last_check_ok = ok
         threading.Thread(target=run, name='tw1gss-check', daemon=True).start()
         return {'checking': True}
 
@@ -671,8 +723,7 @@ class Engine:
                 'version': updater.current_version(),
                 'platform': sys.platform,
                 'brave': brave_command(self.active_port) if (online and sys.platform == 'win32') else '',
-                'integrity': (integrity.verify_manifest(Path(sys.executable).parent)
-                              if integrity.packaged() else {'ok': True, 'manifest': False}),
+                'integrity': self.integrity_state(),
             }
 
 
@@ -853,6 +904,11 @@ class App:
         if not self.engine.server_list and self.engine.catalog_url:
             # First launch: the region list must not be empty.
             self.engine.refresh_catalog()
+        if self.engine.settings.get('auto_connect'):
+            try:
+                self.engine.start()
+            except ApiError:
+                pass
 
     def tick(self):
         while not self.stop_event.wait(1.0):

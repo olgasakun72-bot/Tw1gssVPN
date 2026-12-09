@@ -15,8 +15,7 @@
   <aside class="rail" id="rail">
     <div class="rail__brand">
       <span class="mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><path d="M12 2.6 20.4 6v6.1c0 4.4-3.5 8-8.4 9.3-4.9-1.3-8.4-4.9-8.4-9.3V6L12 2.6Z"/></svg>
-        <svg class="mark__tick" viewBox="0 0 24 24"><path d="m8.4 12.1 2.4 2.4 4.8-4.8"/></svg>
+        <img src="icon.svg" width="40" height="40" alt="">
       </span>
       <span class="rail__title">Tw1gss<small>DPI · SOCKS5</small></span>
     </div>
@@ -184,9 +183,22 @@
           <input id="port-input" inputmode="numeric" placeholder="1080">
           <small>127.0.0.1:порт. Меняйте, только если порт занят.</small>
         </label>
+        <label class="field">
+          <span>Проверяемый сайт</span>
+          <input id="url-input" placeholder="https://example.com/">
+          <small>Адрес для кнопки «Проверить сайт».</small>
+        </label>
         <div class="switch-row">
           <div><strong>Обход белых списков</strong><small>Разрешённые сайты — напрямую, остальные — через сервер.</small></div>
           <label class="switch"><input id="whitelist-toggle" type="checkbox"><span></span></label>
+        </div>
+        <div class="switch-row">
+          <div><strong>Автовыбор быстрейшего сервера</strong><small>Если регион не выбран — подключиться через сервер с наименьшим пингом.</small></div>
+          <label class="switch"><input id="fastest-toggle" type="checkbox"><span></span></label>
+        </div>
+        <div class="switch-row">
+          <div><strong>Автоподключение при запуске</strong><small>Сразу поднимать прокси при открытии приложения.</small></div>
+          <label class="switch"><input id="autostart-toggle" type="checkbox"><span></span></label>
         </div>
       </div>
 
@@ -205,6 +217,17 @@
             <small>Ключ Supabase уходит в заголовке, а не в журналах.</small></label>
           <label class="field"><span>Стратегия DPI</span>
             <select id="preset-select"></select></label>
+          <label class="field"><span>Таймаут подключения, сек</span>
+            <input id="timeout-input" inputmode="numeric" placeholder="8">
+            <small>3–30 секунд. Меньше — быстрее отказ, больше — выше шанс в медленной сети.</small></label>
+          <div class="switch-row">
+            <div><strong>Поддерживать соединение с сервером</strong><small>Фоновая проверка держит маршрут тёплым — сайты открываются быстрее.</small></div>
+            <label class="switch"><input id="keepalive-toggle" type="checkbox"><span></span></label>
+          </div>
+          <div class="switch-row">
+            <div><strong>Кэш DNS</strong><small>Повторные подключения к одним сайтам происходят мгновенно.</small></div>
+            <label class="switch"><input id="dnscache-toggle" type="checkbox"><span></span></label>
+          </div>
           <label class="field"><span>Язык</span>
             <select id="language-select"></select></label>
         </div>

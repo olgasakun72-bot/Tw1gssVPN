@@ -1,6 +1,7 @@
 package com.tw1gss.mobile;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -21,14 +22,18 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -37,16 +42,18 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Phone layout of Tw1gss: the capsule (Region | Time | Speed), one round
- * connect button, and four short screens. Everything is drawn with plain views so
- * the APK stays small and works on Android 8+.
+ * Phone layout of Tw1gss: a Dynamic-Island capsule (Region | Time | Speed), one
+ * round connect button and four short screens drawn in liquid-glass style with
+ * spring animations. Everything is plain views, so the APK stays small and
+ * works on Android 8+.
  */
 public final class MainActivity extends Activity {
     // Violet palette shared with the desktop app.
     private static final int BACKGROUND = Color.rgb(16, 0, 43);
-    private static final int CARD = Color.rgb(36, 0, 70);
+    private static final int CARD = Color.argb(168, 36, 0, 70);
+    private static final int CARD_TOP = Color.argb(120, 88, 30, 150);
     private static final int LIFT = Color.rgb(45, 10, 82);
-    private static final int BORDER = Color.rgb(60, 9, 108);
+    private static final int BORDER = Color.argb(70, 224, 170, 255);
     private static final int WHITE = Color.rgb(245, 237, 255);
     private static final int MUTED = Color.rgb(185, 163, 214);
     private static final int DIM = Color.rgb(141, 118, 173);
@@ -61,17 +68,21 @@ public final class MainActivity extends Activity {
     private List<Catalogue.Server> servers = new ArrayList<>();
     private String selectedKey = "";
 
-    private TextView dockRegion, dockTime, dockSpeed, dockDot;
-    private LinearLayout screenHost, dock, serverList, pingStatus;
+    private TextView dockRegion, dockTime, dockSpeed, checkResult;
+    private View dockDot;
+    private LinearLayout screenHost, dock, serverList, pingStatus, capsule;
     private Button power;
-    private TextView powerLabel, powerSub, statusLine;
+    private TextView powerLabel, powerSub, statusLine, aboutVersion;
     private EditText portEntry, search;
     private String page = "home";
     private long connectedAt = 0L;
     private long lastBytes = 0L;
     private long lastSample = 0L;
+    private long lastWarm = 0L;
     private double speed = 0;
     private boolean active;
+    private boolean lastRunning = false;
+    private ValueAnimator dotAnimator, glowAnimator;
 
     private static final String[] PAGES = {"home", "servers", "settings", "help"};
     private static final int[] TAB_LABELS = {R.string.tab_home, R.string.tab_servers,
@@ -79,11 +90,22 @@ public final class MainActivity extends Activity {
 
     private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + .5f); }
 
+    /** Flat rounded shape (buttons, chips). */
     private GradientDrawable shape(int color, int radius, int strokeColor) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radius));
         if (strokeColor != 0) drawable.setStroke(dp(1), strokeColor);
+        return drawable;
+    }
+
+    /** Liquid-glass panel: translucent gradient, light edge, soft top glow. */
+    private GradientDrawable glass(int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setOrientation(GradientDrawable.Orientation.TL_BR);
+        drawable.setColors(new int[]{CARD_TOP, CARD, Color.argb(190, 22, 1, 46)});
+        drawable.setCornerRadius(dp(radius));
+        drawable.setStroke(dp(1), BORDER);
         return drawable;
     }
 
@@ -100,7 +122,7 @@ public final class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(18), dp(16), dp(18), dp(16));
-        box.setBackground(shape(CARD, 20, BORDER));
+        box.setBackground(glass(20));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(topMargin);
@@ -119,6 +141,28 @@ public final class MainActivity extends Activity {
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(ACCENT),
                 shape(primary ? ACCENT : LIFT, 14, primary ? 0 : BORDER), null));
         return view;
+    }
+
+    /** A settings row: title, hint and a switch, in one glass card slot. */
+    private void switchRow(LinearLayout parent, int titleId, int hintId, String prefKey,
+                           boolean defaultValue) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        text.addView(label(titleId, 14, WHITE, true));
+        text.addView(label(hintId, 11, DIM, false));
+        row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final Switch toggle = new Switch(this);
+        toggle.setChecked(prefs.getBoolean(prefKey, defaultValue));
+        toggle.setOnCheckedChangeListener((button, checked) ->
+                prefs.edit().putBoolean(prefKey, checked).apply());
+        row.addView(toggle);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(10);
+        parent.addView(row, params);
     }
 
     private void addFullWidth(LinearLayout parent, View view, int topMargin) {
@@ -154,7 +198,8 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(BACKGROUND);
         root.setFitsSystemWindows(true);
 
-        root.addView(capsule(), new LinearLayout.LayoutParams(
+        capsule = capsule();
+        root.addView(capsule, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         screenHost = new LinearLayout(this);
@@ -169,7 +214,7 @@ public final class MainActivity extends Activity {
         showPage("home");
     }
 
-    /* ------------------------------------------------------------- capsule */
+    /* ------------------------------------------- Dynamic Island capsule */
     private LinearLayout capsuleCell(int labelId, TextView value, int weight) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
@@ -182,21 +227,29 @@ public final class MainActivity extends Activity {
         return cell;
     }
 
+    private View statusDot() {
+        View dot = new View(this);
+        GradientDrawable halo = new GradientDrawable();
+        halo.setShape(GradientDrawable.OVAL);
+        halo.setColor(DIM);
+        dot.setBackground(halo);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(9), dp(9));
+        dot.setLayoutParams(params);
+        return dot;
+    }
+
     private LinearLayout capsule() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(6), dp(4), dp(6), dp(4));
-        bar.setBackground(shape(LIFT, 26, BORDER));
+        bar.setBackground(glass(999));
 
         LinearLayout region = new LinearLayout(this);
         region.setOrientation(LinearLayout.HORIZONTAL);
         region.setGravity(Gravity.CENTER);
         region.setPadding(dp(10), dp(6), dp(10), dp(6));
-        dockDot = new TextView(this);
-        dockDot.setText("●");
-        dockDot.setTextSize(10);
-        dockDot.setTextColor(DIM);
+        dockDot = statusDot();
         region.addView(dockDot);
         LinearLayout regionText = new LinearLayout(this);
         regionText.setOrientation(LinearLayout.VERTICAL);
@@ -240,7 +293,7 @@ public final class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(dp(6), dp(6), dp(6), dp(6));
-        bar.setBackground(shape(LIFT, 22, BORDER));
+        bar.setBackground(glass(22));
         for (int i = 0; i < PAGES.length; i++) {
             Button item = pillButton(TAB_LABELS[i], false);
             item.setBackground(new RippleDrawable(ColorStateList.valueOf(ACCENT), shape(0, 14, 0), null));
@@ -271,6 +324,11 @@ public final class MainActivity extends Activity {
         scroll.addView(column);
         screenHost.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // liquid page transition: rise and fade in
+        scroll.setAlpha(0f);
+        scroll.setTranslationY(dp(14));
+        scroll.animate().alpha(1f).translationY(0f).setDuration(260)
+                .setInterpolator(new DecelerateInterpolator()).start();
         if ("home".equals(target)) homePage(column);
         else if ("servers".equals(target)) serversPage(column);
         else if ("settings".equals(target)) settingsPage(column);
@@ -280,8 +338,16 @@ public final class MainActivity extends Activity {
 
     /* ---------------------------------------------------------------- home */
     private void homePage(LinearLayout column) {
-        TextView title = label(R.string.app_name, 22, WHITE, true);
-        column.addView(title);
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.HORIZONTAL);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.mipmap.ic_launcher);
+        LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(dp(30), dp(30));
+        markParams.rightMargin = dp(10);
+        brand.addView(mark, markParams);
+        brand.addView(label(R.string.app_name, 22, WHITE, true));
+        addFullWidth(column, brand, 4);
         column.addView(label(R.string.mobile_subtitle, 10, ACCENT, true));
 
         FrameLayout wrap = new FrameLayout(this);
@@ -297,17 +363,24 @@ public final class MainActivity extends Activity {
         glow.setBackground(halo);
         wrap.addView(glow, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // breathing glow while the screen is open
+        glowAnimator = ValueAnimator.ofFloat(0.55f, 1f);
+        glowAnimator.setDuration(1600);
+        glowAnimator.setRepeatMode(ValueAnimator.REVERSE);
+        glowAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        glowAnimator.addUpdateListener(animation ->
+                glow.setAlpha((float) animation.getAnimatedValue()));
+        glowAnimator.start();
 
         FrameLayout.LayoutParams buttonParams = new FrameLayout.LayoutParams(dp(168), dp(168));
         buttonParams.gravity = Gravity.CENTER;
         power = pillButton(R.string.power_connect, true);
         power.setId(R.id.proxy_toggle);
         power.setTextSize(17);
-        power.setCompoundDrawablesWithIntrinsicBounds(0, android.R.drawable.presence_offline, 0, 0);
-        power.setCompoundDrawablePadding(dp(6));
         power.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.rgb(123, 44, 191)),
                 shape(ACCENT, 100, ACCENT_SOFT), null));
         power.setOnClickListener(v -> toggleProxy());
+        pressAnimation(power);
         wrap.addView(power, buttonParams);
 
         powerLabel = new TextView(this);
@@ -350,6 +423,7 @@ public final class MainActivity extends Activity {
         copy.setId(R.id.proxy_copy);
         copy.setText(R.string.copy_address);
         copy.setOnClickListener(v -> copyAddress());
+        pressAnimation(copy);
         actions.addView(copy, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button choose = pillButton(R.string.servers_own, false);
         choose.setId(R.id.proxy_choose);
@@ -357,12 +431,27 @@ public final class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         chooseParams.leftMargin = dp(8);
         choose.setOnClickListener(v -> showPage("servers"));
+        pressAnimation(choose);
         actions.addView(choose, chooseParams);
         addFullWidth(column, actions, 14);
 
         LinearLayout notice = card(column, 14);
         notice.addView(label(R.string.notice_short, 12, MUTED, false));
         notice.addView(label(R.string.help_limits, 11, DIM, false));
+    }
+
+    /** Spring press: the button dips and bounces back like the desktop one. */
+    private void pressAnimation(final View view) {
+        view.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90).start();
+            } else if (event.getAction() == MotionEvent.ACTION_UP
+                    || event.getAction() == MotionEvent.ACTION_CANCEL) {
+                v.animate().scaleX(1f).scaleY(1f).setDuration(280)
+                        .setInterpolator(new OvershootInterpolator()).start();
+            }
+            return false;
+        });
     }
 
     private void copyAddress() {
@@ -398,6 +487,7 @@ public final class MainActivity extends Activity {
         Button ping = pillButton(R.string.servers_ping, false);
         ping.setId(R.id.servers_ping);
         ping.setOnClickListener(v -> measureAll());
+        pressAnimation(ping);
         pingStatus.addView(ping, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView note = label(R.string.servers_status, 11, DIM, false);
@@ -415,6 +505,7 @@ public final class MainActivity extends Activity {
         own.addView(label(R.string.servers_own, 15, WHITE, true));
         own.addView(label(R.string.servers_own_hint, 12, MUTED, false));
         renderServers();
+        if (prefs.getBoolean("auto_ping", false)) measureAll();
     }
 
     private void renderServers() {
@@ -441,7 +532,11 @@ public final class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        row.setBackground(shape(chosen ? Color.rgb(90, 24, 154) : CARD, 14, chosen ? ACCENT : BORDER));
+        row.setBackground(chosen ? shape(Color.rgb(90, 24, 154), 14, ACCENT) : glass(14));
+        row.setAlpha(0f);
+        row.setTranslationY(dp(8));
+        row.animate().alpha(1f).translationY(0f).setDuration(220)
+                .setInterpolator(new DecelerateInterpolator()).start();
 
         TextView flag = new TextView(this);
         flag.setText(server.glyph());
@@ -503,18 +598,76 @@ public final class MainActivity extends Activity {
     /* ------------------------------------------------------------ settings */
     private void settingsPage(LinearLayout column) {
         column.addView(label(R.string.settings_title, 22, WHITE, true));
+
         LinearLayout connection = card(column, 12);
         connection.addView(label(R.string.settings_connection, 15, WHITE, true));
         connection.addView(label(R.string.port, 12, MUTED, false));
         portEntry = field(prefs.getString("port", "1080"), InputType.TYPE_CLASS_NUMBER);
         portEntry.setId(R.id.port_entry);
         addFullWidth(connection, portEntry, 6);
-        connection.addView(label(R.string.settings_speed, 14, WHITE, true));
-        connection.addView(label(R.string.settings_speed_hint, 11, DIM, false));
+        switchRow(connection, R.string.settings_split, R.string.settings_split_hint, "split", true);
+        switchRow(connection, R.string.settings_keepalive, R.string.settings_keepalive_hint,
+                "keepalive", true);
+        switchRow(connection, R.string.settings_auto_ping, R.string.settings_auto_ping_hint,
+                "auto_ping", false);
+
+        LinearLayout check = card(column, 12);
+        check.addView(label(R.string.settings_check, 15, WHITE, true));
+        check.addView(label(R.string.settings_check_hint, 12, MUTED, false));
+        Button checkButton = pillButton(R.string.settings_check, true);
+        pressAnimation(checkButton);
+        checkButton.setOnClickListener(v -> checkNetwork());
+        addFullWidth(check, checkButton, 8);
+        checkResult = new TextView(this);
+        checkResult.setTextSize(12);
+        checkResult.setTextColor(MUTED);
+        addFullWidth(check, checkResult, 8);
 
         LinearLayout language = card(column, 12);
         language.addView(label(R.string.settings_language, 15, WHITE, true));
         language.addView(label(R.string.settings_language_hint, 11, DIM, false));
+
+        LinearLayout about = card(column, 12);
+        about.addView(label(R.string.settings_about, 15, WHITE, true));
+        aboutVersion = new TextView(this);
+        aboutVersion.setTextSize(12);
+        aboutVersion.setTextColor(MUTED);
+        aboutVersion.setText(getString(R.string.about_version) + " " + versionName());
+        about.addView(aboutVersion);
+        about.addView(label(R.string.settings_speed, 14, WHITE, true));
+        about.addView(label(R.string.settings_speed_hint, 11, DIM, false));
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException error) {
+            return "—";
+        }
+    }
+
+    /** One probe to the selected server: «Проверить сеть» button. */
+    private void checkNetwork() {
+        Catalogue.Server target = chosen();
+        if (target == null && !servers.isEmpty()) target = servers.get(0);
+        if (target == null) {
+            if (checkResult != null) checkResult.setText(R.string.check_fail);
+            return;
+        }
+        if (checkResult != null) {
+            checkResult.setText(R.string.state_connecting);
+            checkResult.setTextColor(DIM);
+        }
+        Catalogue.measure(target, (measured, ping) -> {
+            if (checkResult == null) return;
+            if (ping >= 0) {
+                checkResult.setTextColor(GREEN);
+                checkResult.setText(getString(R.string.check_ok) + " · " + ping + " ms");
+            } else {
+                checkResult.setTextColor(PINK);
+                checkResult.setText(R.string.check_fail);
+            }
+        });
     }
 
     /* ---------------------------------------------------------------- help */
@@ -559,12 +712,14 @@ public final class MainActivity extends Activity {
         ProxyService.lastError = 0;
         Intent intent = new Intent(this, ProxyService.class).setAction(ProxyService.ACTION_START)
                 .putExtra("port", value)
+                .putExtra("split", prefs.getBoolean("split", true))
                 .putExtra("relay_host", prefs.getString("relay_host", ""))
                 .putExtra("relay_port", prefs.getInt("relay_port", 0));
         startForegroundService(intent);
         connectedAt = System.currentTimeMillis();
         lastSample = 0;
         lastBytes = 0;
+        lastWarm = 0;
         refresh();
     }
 
@@ -573,9 +728,20 @@ public final class MainActivity extends Activity {
         @Override public void run() {
             if (!active) return;
             refresh();
+            warmRoute();
             handler.postDelayed(this, 1000);
         }
     };
+
+    /** Background keep-alive: one probe keeps NAT mappings and the route warm. */
+    private void warmRoute() {
+        if (!prefs.getBoolean("keepalive", true) || !NativeProxy.isRunning()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastWarm < 25000) return;
+        lastWarm = now;
+        Catalogue.Server target = chosen();
+        if (target != null) Catalogue.measure(target, null);
+    }
 
     private void refresh() {
         boolean running = NativeProxy.isRunning();
@@ -609,13 +775,55 @@ public final class MainActivity extends Activity {
                 statusLine.setTextColor(MUTED);
             }
         }
-        if (dockDot != null) dockDot.setTextColor(running ? GREEN : DIM);
-        if (dockRegion != null) {
-            Catalogue.Server chosen = chosen();
-            dockRegion.setText(chosen == null ? getString(R.string.region_none) : chosen.glyph());
-        }
+        updateIsland(running);
         if (dockTime != null) dockTime.setText(running && connectedAt > 0 ? elapsed() : "00:00:00");
         if (dockSpeed != null) dockSpeed.setText(running ? speedText() : getString(R.string.speed_off));
+    }
+
+    /** Dynamic-Island behaviour: pulsing dot and a small morph on state change. */
+    private void updateIsland(boolean running) {
+        if (dockDot != null) {
+            GradientDrawable dot = (GradientDrawable) dockDot.getBackground();
+            dot.setColor(running ? GREEN : DIM);
+            if (running != lastRunning) {
+                dockDot.animate().scaleX(1.6f).scaleY(1.6f).setDuration(180).withEndAction(() ->
+                        dockDot.animate().scaleX(1f).scaleY(1f).setDuration(220).start()).start();
+                if (capsule != null) {
+                    capsule.animate().scaleX(0.97f).scaleY(0.97f).setDuration(140).withEndAction(() ->
+                            capsule.animate().scaleX(1f).scaleY(1f).setDuration(240)
+                                    .setInterpolator(new OvershootInterpolator()).start()).start();
+                }
+            }
+            if (running && dotAnimator == null) {
+                dotAnimator = ValueAnimator.ofFloat(1f, 1.45f);
+                dotAnimator.setDuration(1100);
+                dotAnimator.setRepeatMode(ValueAnimator.REVERSE);
+                dotAnimator.setRepeatCount(ValueAnimator.INFINITE);
+                dotAnimator.addUpdateListener(animation -> {
+                    float scale = (float) animation.getAnimatedValue();
+                    dockDot.setScaleX(scale);
+                    dockDot.setScaleY(scale);
+                    dockDot.setAlpha(1.25f - scale * 0.35f);
+                });
+                dotAnimator.start();
+            } else if (!running && dotAnimator != null) {
+                dotAnimator.cancel();
+                dotAnimator = null;
+                dockDot.setScaleX(1f);
+                dockDot.setScaleY(1f);
+                dockDot.setAlpha(1f);
+            }
+        }
+        if (dockRegion != null) {
+            Catalogue.Server chosen = chosen();
+            String text = chosen == null ? getString(R.string.region_none) : chosen.glyph();
+            if (!text.equals(dockRegion.getText().toString())) {
+                dockRegion.setAlpha(0f);
+                dockRegion.setText(text);
+                dockRegion.animate().alpha(1f).setDuration(220).start();
+            }
+        }
+        lastRunning = running;
     }
 
     private Catalogue.Server chosen() {
@@ -652,6 +860,8 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         active = false;
         handler.removeCallbacks(ticker);
+        if (glowAnimator != null) glowAnimator.cancel();
+        if (dotAnimator != null) { dotAnimator.cancel(); dotAnimator = null; }
         super.onPause();
     }
 }

@@ -53,4 +53,16 @@
     <string name="stop">Detener</string>
     <string name="channel">Estado del proxy local</string>
     <string name="notification">El proxy local está en marcha. Toca para abrir; «Detener» lo desconecta.</string>
+    <string name="settings_split">AntidPI (división TCP)</string>
+    <string name="settings_split_hint">Divide los primeros paquetes para que DPI no bloquee los sitios.</string>
+    <string name="settings_keepalive">Mantener la ruta activa</string>
+    <string name="settings_keepalive_hint">Comprueba el servidor periódicamente para abrir las páginas más rápido.</string>
+    <string name="settings_check">Comprobar la red</string>
+    <string name="settings_check_hint">Comprueba si el servidor elegido responde.</string>
+    <string name="check_ok">La red responde</string>
+    <string name="check_fail">El servidor no responde</string>
+    <string name="settings_auto_ping">Medir la latencia automáticamente</string>
+    <string name="settings_auto_ping_hint">Mide la latencia al abrir la lista de servidores.</string>
+    <string name="settings_about">Acerca de la aplicación</string>
+    <string name="about_version">Versión</string>
 </resources>

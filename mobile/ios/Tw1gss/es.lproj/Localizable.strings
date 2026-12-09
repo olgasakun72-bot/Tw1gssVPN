@@ -51,3 +51,15 @@
 "stop" = "Detener";
 "channel" = "Estado del proxy local";
 "notification" = "El proxy local está en marcha. Toca para abrir; «Detener» lo desconecta.";
+"settings_split" = "AntidPI (división TCP)";
+"settings_split_hint" = "Divide los primeros paquetes para que DPI no bloquee los sitios.";
+"settings_keepalive" = "Mantener la ruta activa";
+"settings_keepalive_hint" = "Comprueba el servidor periódicamente para abrir las páginas más rápido.";
+"settings_check" = "Comprobar la red";
+"settings_check_hint" = "Comprueba si el servidor elegido responde.";
+"check_ok" = "La red responde";
+"check_fail" = "El servidor no responde";
+"settings_auto_ping" = "Medir la latencia automáticamente";
+"settings_auto_ping_hint" = "Mide la latencia al abrir la lista de servidores.";
+"settings_about" = "Acerca de la aplicación";
+"about_version" = "Versión";

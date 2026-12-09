@@ -53,4 +53,16 @@
     <string name="stop">Stop</string>
     <string name="channel">Local proxy status</string>
     <string name="notification">Local proxy is running. Tap to open; use Stop to disconnect.</string>
+    <string name="settings_split">DPI bypass (TCP splitting)</string>
+    <string name="settings_split_hint">Splits the first packets so DPI does not block sites.</string>
+    <string name="settings_keepalive">Keep the route warm</string>
+    <string name="settings_keepalive_hint">Periodically checks the server so pages open faster.</string>
+    <string name="settings_check">Check network</string>
+    <string name="settings_check_hint">Measures whether the selected server responds.</string>
+    <string name="check_ok">The network responds</string>
+    <string name="check_fail">The server does not respond</string>
+    <string name="settings_auto_ping">Measure latency automatically</string>
+    <string name="settings_auto_ping_hint">Checks server latency when the list opens.</string>
+    <string name="settings_about">About</string>
+    <string name="about_version">Version</string>
 </resources>

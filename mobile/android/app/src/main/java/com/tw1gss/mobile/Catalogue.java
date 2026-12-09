@@ -1,6 +1,8 @@
 package com.tw1gss.mobile;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -79,18 +81,24 @@ final class Catalogue {
         return Collections.unmodifiableList(servers);
     }
 
-    /** Measures one server in the background and reports back on the UI thread. */
+    /** Measures one server in the background and reports back on the UI thread.
+
+     Delivering the result on the main looper is what keeps the app alive:
+     touching views from the pool threads is a crash, not a slow refresh. */
     static void measure(final Server server, final Callback callback) {
         POOL.submit(new Runnable() {
             @Override public void run() {
                 final int ping = probe(server.host, server.port);
                 server.ping = ping;
-                if (callback != null) callback.onMeasured(server, ping);
+                if (callback != null) MAIN.post(new Runnable() {
+                    @Override public void run() { callback.onMeasured(server, ping); }
+                });
             }
         });
     }
 
     private static final ExecutorService POOL = Executors.newFixedThreadPool(6);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     static int probe(String host, int port) {
         long started = System.nanoTime();

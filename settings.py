@@ -18,7 +18,17 @@ DEFAULTS = {
     # Optional HTTPS endpoint that returns the server catalog as JSON.
     'catalog_url': '',
     'catalog_seen': False,
+    # Connection tuning: the relay is kept warm so the first request (ChatGPT,
+    # a video call) does not pay the whole setup cost on click.
+    'connect_timeout': '8',
+    'keepalive': True,
+    'dns_cache': True,
+    'auto_connect': False,
+    'auto_fastest': False,
 }
+
+BOOL_KEYS = ('whitelist_enabled', 'catalog_seen', 'keepalive', 'dns_cache',
+             'auto_connect', 'auto_fastest')
 
 # Catalogue published for the test VPN relays. Queried anonymously through
 # PostgREST with the project's publishable key kept in the query string; the app
@@ -48,6 +58,20 @@ def parse_port(value):
     return port
 
 
+MIN_TIMEOUT, MAX_TIMEOUT = 3, 30
+
+
+def parse_timeout(value):
+    """Connect timeout in seconds: an integer between 3 and 30."""
+    text = str(value).strip()
+    if not text.isascii() or not text.isdecimal():
+        raise ValueError('Таймаут должен быть числом от 3 до 30 секунд.')
+    seconds = int(text)
+    if not MIN_TIMEOUT <= seconds <= MAX_TIMEOUT:
+        raise ValueError('Таймаут должен быть числом от 3 до 30 секунд.')
+    return seconds
+
+
 MAX_LIST = 4000
 
 
@@ -68,7 +92,7 @@ def load_settings(path=None):
         data = json.loads(path.read_text(encoding='utf-8'))
         if isinstance(data, dict):
             for key in settings:
-                if key in ('whitelist_enabled', 'catalog_seen'):
+                if key in BOOL_KEYS:
                     if isinstance(data.get(key), bool):
                         settings[key] = data[key]
                 elif isinstance(data.get(key), str) and len(data[key]) <= 2048:
@@ -77,6 +101,10 @@ def load_settings(path=None):
         pass
     if settings['language'] not in ('ru', 'en'):
         settings['language'] = 'ru'
+    try:
+        settings['connect_timeout'] = str(parse_timeout(settings['connect_timeout']))
+    except ValueError:
+        settings['connect_timeout'] = DEFAULTS['connect_timeout']
     return settings
 
 
@@ -84,8 +112,9 @@ def save_settings(values, path=None):
     path = path or settings_path()
     data = {key: str(values.get(key, default)) for key, default in DEFAULTS.items()}
     data['port'] = str(parse_port(data['port']))
-    data['whitelist_enabled'] = bool(values.get('whitelist_enabled', DEFAULTS['whitelist_enabled']))
-    data['catalog_seen'] = bool(values.get('catalog_seen', DEFAULTS['catalog_seen']))
+    data['connect_timeout'] = str(parse_timeout(data['connect_timeout']))
+    for key in BOOL_KEYS:
+        data[key] = bool(values.get(key, DEFAULTS[key]))
     data['whitelist_hosts'] = _clean_list(data['whitelist_hosts'])
     data['blocked_hosts'] = _clean_list(data['blocked_hosts'])
     data['server'] = _clean_label(data['server'])

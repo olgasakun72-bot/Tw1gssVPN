@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from settings import DEFAULTS, load_settings, parse_port, save_settings, settings_path
+from settings import (DEFAULTS, load_settings, parse_port, parse_timeout, save_settings,
+                      settings_path)
 
 
 class SettingsTests(unittest.TestCase):
@@ -77,6 +78,33 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(loaded['catalog_url'], '')
             path.write_text('{"catalog_seen": "yes"}', encoding='utf-8')
             self.assertFalse(load_settings(path)['catalog_seen'])
+
+    def test_connection_tuning_keys_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            values = {'port': '1080', 'connect_timeout': '15', 'keepalive': False,
+                      'dns_cache': False, 'auto_connect': True, 'auto_fastest': True}
+            save_settings(values, path)
+            loaded = load_settings(path)
+            self.assertEqual(loaded['connect_timeout'], '15')
+            self.assertFalse(loaded['keepalive'])
+            self.assertFalse(loaded['dns_cache'])
+            self.assertTrue(loaded['auto_connect'])
+            self.assertTrue(loaded['auto_fastest'])
+
+    def test_timeout_validation(self):
+        self.assertEqual(parse_timeout(' 10 '), 10)
+        for value in ('0', '31', '-1', '2.5', 'fast', ''):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse_timeout(value)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            with self.assertRaises(ValueError):
+                save_settings({'port': '1080', 'connect_timeout': '99'}, path)
+            # a bad saved value falls back to the default instead of crashing
+            path.write_text('{"connect_timeout": "soon"}', encoding='utf-8')
+            self.assertEqual(load_settings(path)['connect_timeout'],
+                             DEFAULTS['connect_timeout'])
 
     def test_windows_appdata_location(self):
         with patch.dict('os.environ', {'APPDATA': '/appdata'}):
